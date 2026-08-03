@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -36,10 +37,15 @@ logger = get_logger("asda.pipeline")
 
 ORDER_RE = re.compile(r"\d{3}-\d{7}-\d{7}")
 
-# 简易情绪/意图信号（骨架版关键词；后续可换 LLM 意图分类）
+# 意图信号：正则快路径（零 LLM 成本），全部未命中时由 LLM 意图分类兜底（_extract_signals）
 _REVIEW_THREAT_RE = re.compile(r"1[- ]?star|negative review|report you|bad review", re.IGNORECASE)
 _LOST_CLAIM_RE = re.compile(r"not received|never received|nicht erhalten|no recibido|jamais recu", re.IGNORECASE)
 _ADDRESS_ERROR_RE = re.compile(r"wrong address|typed my address|incorrect address", re.IGNORECASE)
+
+# 进程内缓存：同文本的 LLM 信号只调一次（翻译层已有 sha256 缓存，这里按英文文本再缓存一道）
+_SIGNAL_CACHE: dict[str, dict[str, Any]] = {}
+
+_DEFAULT_SIGNALS = {"reports_lost": False, "address_error": False, "threatens_review": False, "issue_hint": ""}
 
 
 class PipelineState(TypedDict, total=False):
@@ -122,6 +128,16 @@ class Pipeline:
         if order is None:
             return {"error": "order_not_found"}
 
+        # 翻译（真实实现带 sha256 缓存）→ 意图信号（正则快路径，未命中才调 LLM）
+        translated = text
+        if text and not text.isascii():
+            try:
+                translated = await self.llm.translate(text)
+            except Exception:
+                translated = text  # 翻译失败降级用原文（裁决端可处理）
+        signals = await self._extract_signals(translated)
+        case.add_evidence(EvidenceType.SIGNAL_ANALYSIS, signals)
+
         tracking = await self.ports.get_tracking_by_order(order_number)
         logistics = None
         if tracking:
@@ -133,26 +149,19 @@ class Pipeline:
             delivered_at = next((e.occurred_at for e in events if e.event_type == "delivered"), None)
             logistics = analyze_shipment(
                 events,
-                claimed_lost_after_delivery=_LOST_CLAIM_RE.search(text) is not None,
+                claimed_lost_after_delivery=signals.get("reports_lost", False),
                 damage_report_delay_days=damage_report_delay_days([event], delivered_at),
                 has_external_tracking=tracking.get("carrier", "").upper() != "AMZN",
                 stalled_threshold_days=self.settings.logistics_stalled_days,
                 no_pickup_threshold_hours=self.settings.logistics_no_pickup_hours,
             )
 
-        # 翻译（真实实现带 sha256 缓存；此处直接调用）
-        translated = text
-        if text and not text.isascii():
-            try:
-                translated = await self.llm.translate(text)
-            except Exception:
-                translated = text  # 翻译失败降级用原文（裁决端可处理）
-
         bundle = EvidenceBundle(
             order=order,
             logistics=logistics,
             messages=[{**event, "translated_text": translated}],
             buyer_profile=event.get("buyer"),
+            signals=signals,
         )
         case.add_evidence(EvidenceType.ORDER_SNAPSHOT, order)
         if logistics is not None:
@@ -160,6 +169,34 @@ class Pipeline:
         anomalies = [a.type for a in logistics.anomalies] if logistics else []
         logger.info(f"evidence.collected {kv(case_id=case.id, order=order_number, tracking=bool(logistics), anomalies=anomalies)}")
         return {"bundle": bundle}
+
+    async def _extract_signals(self, text: str) -> dict[str, Any]:
+        """混合意图信号抽取：正则快路径命中即用；全部未命中 → LLM 语义分类（失败降级正则结果）。
+
+        正则只覆盖少量高置信措辞；LLM 兜底负责正则抓不住的语义表达（口语/拼写错误/多语言）。
+        """
+        if not text:
+            return dict(_DEFAULT_SIGNALS)
+        regex_hits = {
+            "reports_lost": _LOST_CLAIM_RE.search(text) is not None,
+            "address_error": _ADDRESS_ERROR_RE.search(text) is not None,
+            "threatens_review": _REVIEW_THREAT_RE.search(text) is not None,
+        }
+        if any(regex_hits.values()):
+            return {**regex_hits, "issue_hint": ""}  # 正则命中：零 LLM 成本
+
+        cache_key = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if cache_key in _SIGNAL_CACHE:
+            return _SIGNAL_CACHE[cache_key]
+
+        signals = {**regex_hits, "issue_hint": ""}  # 默认（LLM 失败时降级为纯正则结果）
+        try:
+            llm_out = await self.llm.analyze_signals(text)
+            signals = {**regex_hits, **llm_out}  # 合并：LLM 缺字段时保留正则/默认值
+        except Exception:
+            logger.warning("signals.llm_failed fallback=regex")
+        _SIGNAL_CACHE[cache_key] = signals
+        return signals
 
     async def adjudicate(self, state: PipelineState) -> dict[str, Any]:
         case: Case = state["case"]
@@ -171,8 +208,8 @@ class Pipeline:
 
         inp = RuleInput(
             bundle.logistics or analyze_shipment([], has_external_tracking=False),
-            buyer_reports_lost=_LOST_CLAIM_RE.search(text) is not None,
-            buyer_address_error=_ADDRESS_ERROR_RE.search(text) is not None,
+            buyer_reports_lost=bundle.signals.get("reports_lost", False),
+            buyer_address_error=bundle.signals.get("address_error", False),
             damage_photo_evidence=has_image,
             fba_return_reason_code=state["event"].get("return_reason_code"),
         )
@@ -256,7 +293,7 @@ class Pipeline:
             buyer=buyer_profile,
             evidence_score=compute_evidence_score(bundle),
             verdict_confidence=verdict.confidence,
-            threatens_review=_REVIEW_THREAT_RE.search(text) is not None,
+            threatens_review=bundle.signals.get("threatens_review", False),
             auto_refund_limit=self.settings.auto_refund_limit,
             weights=self.settings.risk_weights,
             buyer_weights=self.settings.buyer_risk_weights,

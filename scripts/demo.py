@@ -34,6 +34,9 @@ class MinimalStubLLM:
         return {"has_damage": False, "damage_type": None, "damage_severity": None,
                 "package_damage_visible": False, "confidence": 0.3, "summary_en": "stub"}
 
+    async def analyze_signals(self, text: str) -> dict[str, Any]:
+        return {"reports_lost": False, "address_error": False, "threatens_review": False, "issue_hint": ""}
+
     async def adjudicate(self, **kwargs: Any) -> Verdict:
         return Verdict(issue_type="other", liability="undetermined", confidence=0.3,
                        suggested_action="escalate", needs_human=True,

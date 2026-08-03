@@ -24,6 +24,10 @@ class LLMPorts(Protocol):
 
     async def translate(self, text: str, target_lang: str = "en") -> str: ...
 
+    async def analyze_signals(self, text: str) -> dict[str, Any]:
+        """意图信号抽取：reports_lost/address_error/threatens_review/issue_hint（JSON 强约束）。"""
+        ...
+
     async def analyze_image(self, image_bytes: bytes) -> dict[str, Any]: ...
 
     async def adjudicate(

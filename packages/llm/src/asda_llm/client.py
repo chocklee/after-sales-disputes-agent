@@ -134,6 +134,13 @@ class LLMClient:
         )
         return raw.strip()
 
+    # ---------- 意图信号抽取（正则兜底） ----------
+
+    async def analyze_signals(self, text: str) -> dict[str, Any]:
+        """正则未命中时的语义信号抽取（JSON 强约束）。"""
+        raw = await self._chat(self._prompts.get("signals"), text)
+        return self._parse_json(raw)
+
     # ---------- 实体抽取兜底 ----------
 
     async def extract_order(self, text: str) -> dict[str, Any]:

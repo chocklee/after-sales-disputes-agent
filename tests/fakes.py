@@ -59,6 +59,7 @@ class FakeLLM:
 
     def __init__(self, translate_map: dict[str, str] | None = None) -> None:
         self.last_adjudicate_kwargs: dict[str, Any] | None = None
+        self.analyze_signals_calls = 0  # 测试断言：正则命中时应为 0（LLM 兜底不触发）
         self.translate_map = translate_map or {
             "Ich habe meine Bestellung 113-4455667-8901234 immer noch nicht erhalten. Wo ist das Paket? Seit zwei Wochen keine Aktualisierung. Bitte erstatten oder neu senden.":
             "I still have not received my order 113-4455667-8901234. No update for two weeks. Please refund or reship.",
@@ -70,6 +71,20 @@ class FakeLLM:
     async def analyze_image(self, image_bytes: bytes) -> dict[str, Any]:
         return {"has_damage": False, "damage_type": None, "damage_severity": None,
                 "package_damage_visible": False, "confidence": 0.3, "summary_en": "stub"}
+
+    async def analyze_signals(self, text: str) -> dict[str, Any]:
+        """信号替身：宽松关键词规则（比 graph 正则更宽，模拟 LLM 能抓住正则漏掉的语义）。"""
+        self.analyze_signals_calls += 1
+        low = text.lower()
+        return {
+            "reports_lost": any(k in low for k in [
+                "never got", "didn't arrive", "did not arrive", "not delivered",
+                "mailbox", "never arrived", "no sign of",
+            ]),
+            "address_error": "address" in low and any(k in low for k in ["wrong", "old", "outdated", "error", "mistake"]),
+            "threatens_review": any(k in low for k in ["feedback", "everyone should know", "scam", "file a claim"]),
+            "issue_hint": "stub",
+        }
 
     async def adjudicate(self, **kwargs: Any) -> Verdict:
         """规则未命中时的兜底：证据不足 → 转人工（与产品 LLM 契约一致）。"""

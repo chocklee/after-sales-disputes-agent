@@ -45,6 +45,15 @@ class _ExtractionOut(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0, default=0.0)
 
 
+class _SignalsOut(BaseModel):
+    """意图信号抽取输出（正则未命中的 LLM 兜底）。"""
+
+    reports_lost: bool = False
+    address_error: bool = False
+    threatens_review: bool = False
+    issue_hint: str = ""
+
+
 class LangChainLLMClient:
     """LangChain 统一客户端。构造需要 Settings（ASDA_LLM_API_KEY）。"""
 
@@ -130,6 +139,21 @@ class LangChainLLMClient:
             ]
         )
         return str(resp.content).strip()
+
+    # ---------- 意图信号抽取（正则兜底） ----------
+
+    async def analyze_signals(self, text: str) -> dict[str, Any]:
+        """正则未命中时的语义信号抽取（JSON 强约束）。"""
+        structured = self._chat.with_structured_output(_SignalsOut)
+        result = await structured.ainvoke(
+            [
+                SystemMessage(content=self._prompts.get("signals")),
+                HumanMessage(content=text),
+            ]
+        )
+        if not isinstance(result, _SignalsOut):
+            raise LLMError(f"信号抽取结构化输出类型异常: {type(result)}")
+        return result.model_dump()
 
     # ---------- 实体抽取兜底 ----------
 

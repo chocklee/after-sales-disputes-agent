@@ -118,3 +118,53 @@ def test_rule_miss_llm_fallback_escalates():
     assert state["verdict"].source == "llm"
     assert state["case"].status == CaseStatus.AWAITING_HUMAN
     assert ports.calls == []
+
+
+def test_llm_signals_catch_regex_miss():
+    """混合信号：正则抓不住的口语表达（my mailbox was empty）→ LLM 意图分类兜底 → R1 仍命中。"""
+    ports = FakePorts()
+    llm = FakeLLM()
+    state = run(
+        make_event(text="Tracking says delivered on June 1 but my mailbox was empty - no sign of the package anywhere.",
+                   order_hint="113-5566778-9012345"),
+        ports,
+        llm=llm,
+    )
+    # 正则（not received/never received...）未命中 → LLM 兜底被调用且信号生效
+    assert llm.analyze_signals_calls == 1
+    assert state["case"].status == CaseStatus.AWAITING_HUMAN
+    assert state["verdict"].liability.value == "buyer"  # 已签收+证明+买家称未收到 → R1
+    assert state["band"] == RiskBand.YELLOW
+
+
+def test_regex_signals_short_circuit_llm():
+    """混合信号：正则命中（never received）→ 零 LLM 成本，兜底不被调用。"""
+    ports = FakePorts()
+    llm = FakeLLM()
+    state = run(
+        make_event(text="I never received the package, tracking shows delivered though.",
+                   order_hint="113-5566778-9012345"),
+        ports,
+        llm=llm,
+    )
+    assert llm.analyze_signals_calls == 0
+    assert state["verdict"].liability.value == "buyer"
+
+
+def test_signals_llm_failure_falls_back_to_regex():
+    """混合信号：LLM 兜底异常 → 降级为纯正则结果，流水线不崩。"""
+
+    class BrokenSignalsLLM(FakeLLM):
+        async def analyze_signals(self, text: str) -> dict:
+            raise RuntimeError("llm down")
+
+    ports = FakePorts()
+    state = run(
+        make_event(text="the parcel never got to me even though it says delivered",
+                   order_hint="113-5566778-9012345"),
+        ports,
+        llm=BrokenSignalsLLM(),
+    )
+    # LLM 失败 → 信号全 False → R1 不命中 → 规则未命中走 LLM 裁决兜底 → 人工
+    assert state["case"].status == CaseStatus.AWAITING_HUMAN
+    assert state["verdict"].source == "llm"

@@ -29,6 +29,7 @@ class EvidenceBundle(BaseModel):
     images: list[ImageAnalysis] = Field(default_factory=list)
     messages: list[dict[str, Any]] = Field(default_factory=list)
     buyer_profile: dict[str, Any] | None = None
+    signals: dict[str, Any] = Field(default_factory=dict)  # 意图信号（正则快路径 + LLM 兜底）
 
 
 def compute_evidence_score(bundle: EvidenceBundle) -> float:

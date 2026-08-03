@@ -66,3 +66,4 @@ class EvidenceType(StrEnum):
     POLICY_CITATION = "policy_citation"
     MESSAGE_TEXT = "message_text"
     ORDER_SNAPSHOT = "order_snapshot"
+    SIGNAL_ANALYSIS = "signal_analysis"
