@@ -24,7 +24,7 @@ def test_render_replacement_with_variables():
 
 def test_missing_template_fails_fast(tmp_path):
     store = TemplateStore(tmp_path)
-    with pytest.raises(FileNotFoundError, match="邮件模板不存在"):
+    with pytest.raises(FileNotFoundError, match="模板文件不存在"):
         store.get("refund")
     assert store.validate() == list(REQUIRED_TEMPLATES)
 

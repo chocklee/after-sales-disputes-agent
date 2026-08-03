@@ -22,6 +22,7 @@ from uuid import uuid4
 from asda_core.config import Settings, get_settings
 from asda_core.enums import CaseStatus, Channel, EvidenceType, RiskBand
 from asda_core.models import Case, Verdict
+from asda_executors import Executor, MemoryActionRepository
 from asda_risk import decide_band, hard_gates, risk_score
 from asda_rules import RuleInput, TrackingEvent, adjudicate_by_rules, analyze_shipment
 from langgraph.graph import END, StateGraph
@@ -63,12 +64,15 @@ class Pipeline:
         llm: LLMPorts,
         settings: Settings | None = None,
         repo: Any = None,  # CaseRepository | None（延迟 import 避免硬依赖）
+        executor: Any = None,  # Executor | None；None = 内存动作仓库（测试/演示）
     ) -> None:
         self.ports = ports
         self.llm = llm
         self.settings = settings or get_settings()
         self.repo = repo
         self._templates = TemplateStore(self.settings.templates_dir)
+        # 统一执行器：幂等键 + actions 落库 + 重试（无 repo 时用内存动作仓库）
+        self.executor = executor or Executor(ports=ports, action_repo=MemoryActionRepository(), templates=self._templates)
         self.graph = self._build()
 
     # ---------- 节点 ----------
@@ -250,29 +254,20 @@ class Pipeline:
         items = order.get("items") or []
         sku = items[0].get("sku", "") if items else ""
 
-        try:
-            if verdict.suggested_action == "refund":
-                await self.ports.refund(order_number, float(order.get("amount_total") or 0.0))
-                await self._notify(order_number, self._templates.render("refund", order_number=order_number))
-            elif verdict.suggested_action == "replacement":
-                try:
-                    result = await self.ports.replacement(order_number, sku)
-                except Exception:
-                    # 无库存/补发失败 → 转人工，建议退款
-                    return {"error": "replacement_failed"}
-                tracking = result.get("new_tracking_number", "")
-                await self._notify(
-                    order_number,
-                    self._templates.render("replacement", order_number=order_number, tracking_number=tracking),
-                )
-            elif verdict.suggested_action == "reject":
-                await self._notify(order_number, self._templates.render("reject"))
-            elif verdict.suggested_action == "investigate":
-                await self._notify(order_number, self._templates.render("investigate"))
-            else:  # escalate 及其他 → 人工
-                return {"error": "action_needs_human"}
-        except Exception as e:  # 无库存 422 / API 失败 → 转人工
-            return {"error": f"action_failed: {type(e).__name__}"}
+        params: dict[str, Any] = {"order_number": order_number}
+        if verdict.suggested_action == "refund":
+            params["amount"] = float(order.get("amount_total") or 0.0)
+        elif verdict.suggested_action == "replacement":
+            params["sku"] = sku
+
+        # 统一执行器：幂等键 + actions 落库 + 重试（IMPLEMENTATION.md §6.6）
+        result = await self.executor.execute(case, verdict.suggested_action, params=params, actor="agent")
+        if result.status == "failed":
+            # 无库存/补发失败 → 转人工，建议退款（保留原语义）
+            error = "replacement_failed" if verdict.suggested_action == "replacement" else f"action_failed:{verdict.suggested_action}"
+            return {"error": error}
+        if result.status == "duplicate" and result.record.get("status") != "success":
+            return {"error": "action_needs_human"}  # 幂等命中但历史失败：转人工
 
         case.transition(CaseStatus.CLOSED)
         if self.repo is not None:
@@ -354,11 +349,3 @@ class Pipeline:
     async def run(self, event: dict[str, Any]) -> PipelineState:
         """便捷入口：一次事件跑完整流水线。"""
         return await self.graph.ainvoke({"event": event})
-
-    # ---------- 内部 ----------
-
-    async def _notify(self, order_number: str, body: str) -> None:
-        try:
-            await self.ports.send_message(order_number, body)
-        except Exception:
-            pass  # 通知失败不阻断主动作（退款/补发已成功），审计由执行器层负责

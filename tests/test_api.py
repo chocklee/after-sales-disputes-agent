@@ -57,6 +57,7 @@ def clean_tables(engine, loop):
     async def _clean() -> None:
         async with engine.begin() as conn:
             await conn.execute(text("DELETE FROM human_reviews"))
+            await conn.execute(text("DELETE FROM actions"))
             await conn.execute(text("DELETE FROM audit_logs"))
             await conn.execute(text("DELETE FROM evidence"))
             await conn.execute(text("DELETE FROM cases"))
@@ -161,7 +162,8 @@ def test_review_confirmed_executes_refund(loop, engine, repo):
     data = resp.json()
     assert data["case"]["status"] == "closed"
     assert data["executed"]["action"] == "refund"
-    assert data["executed"]["amount"] == 32.5
+    assert data["executed"]["status"] == "success"
+    assert data["executed"]["payload"]["amount"] == 32.5
     # 动作确实执行：退款 + 通知邮件
     assert ("refund", {"order_id": "113-1234567-8901234", "amount": 32.5}) in ports.calls
     assert any(c[0] == "send_message" for c in ports.calls)

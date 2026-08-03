@@ -20,9 +20,13 @@ def create_app(
     session_factory: Any,
     ports: Any,
     templates: TemplateStore | None = None,
+    executor: Any = None,
     engine: Any = None,
 ) -> FastAPI:
-    """应用工厂。session_factory：asyncio sessionmaker；ports：渠道端口（EvidencePorts）。"""
+    """应用工厂。session_factory：asyncio sessionmaker；ports：渠道端口（EvidencePorts）。
+
+    executor：统一动作执行器（幂等 + actions 落库）；默认用 Pg ActionRepository。
+    """
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -31,9 +35,16 @@ def create_app(
             await engine.dispose()
 
     app = FastAPI(title="ASDA 售后纠纷 Agent — 人工工作台 API", version="0.1.0", lifespan=lifespan)
+    templates = templates or TemplateStore(get_settings().templates_dir)
     app.state.repo = CaseRepository(session_factory)
     app.state.ports = ports
-    app.state.templates = templates or TemplateStore(get_settings().templates_dir)
+    app.state.templates = templates
+    if executor is None:
+        from asda_executors import Executor
+        from asda_repo import ActionRepository
+
+        executor = Executor(ports=ports, action_repo=ActionRepository(session_factory), templates=templates)
+    app.state.executor = executor
 
     from asda_api.routes.cases import router as cases_router
 

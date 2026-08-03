@@ -23,10 +23,11 @@ def load_fixture(name: str) -> list[dict[str, Any]]:
 class FakePorts:
     """内存版渠道端口：数据来自真实 fixtures，动作记录调用历史供断言。"""
 
-    def __init__(self, out_of_stock_skus: set[str] | None = None) -> None:
+    def __init__(self, out_of_stock_skus: set[str] | None = None, fail_refund_times: int = 0) -> None:
         self.orders = {o["order_number"]: o for o in load_fixture("orders.json")}
         self.shipments = {s["order_number"]: s for s in load_fixture("shipments.json")}
         self.out_of_stock_skus = out_of_stock_skus or {"SKU-B2"}
+        self._fail_refund_left = fail_refund_times  # 故障注入：前 N 次 refund 抛错（测试重试）
         self.calls: list[tuple[str, Any]] = []  # (方法名, 参数)
 
     async def get_order(self, order_number: str) -> dict[str, Any] | None:
@@ -36,6 +37,9 @@ class FakePorts:
         return self.shipments.get(order_number)
 
     async def refund(self, order_id: str, amount: float) -> dict[str, Any]:
+        if self._fail_refund_left > 0:
+            self._fail_refund_left -= 1
+            raise RuntimeError("simulated refund failure")
         self.calls.append(("refund", {"order_id": order_id, "amount": amount}))
         return {"refund_id": f"rf_{order_id}", "status": "success"}
 

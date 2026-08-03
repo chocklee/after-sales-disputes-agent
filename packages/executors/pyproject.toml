@@ -1,0 +1,16 @@
+[project]
+name = "asda-executors"
+version = "0.1.0"
+description = "动作执行器：幂等键 + actions 落库 + 重试（agent/human 统一入口）"
+requires-python = ">=3.11"
+dependencies = [
+    "asda-core>=0.1.0",
+    "asda-repo>=0.1.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -8,6 +8,7 @@ dependencies = [
     "asda-rules>=0.1.0",
     "asda-risk>=0.1.0",
     "asda-repo>=0.1.0",
+    "asda-executors>=0.1.0",
     "langgraph>=1.2.10",
 ]
 

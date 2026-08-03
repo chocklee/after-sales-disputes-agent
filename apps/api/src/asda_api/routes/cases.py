@@ -71,8 +71,7 @@ async def review_case(case_id: UUID, req: ReviewRequest, request: Request) -> di
     全部落 human_reviews + audit_logs（学习闭环数据源）。
     """
     repo = request.app.state.repo
-    ports = request.app.state.ports
-    templates = request.app.state.templates
+    executor = request.app.state.executor
 
     case = await repo.get(case_id)
     if case is None:
@@ -89,7 +88,25 @@ async def review_case(case_id: UUID, req: ReviewRequest, request: Request) -> di
     if req.decision in ("confirmed", "modified"):
         if action is None:
             raise HTTPException(status_code=422, detail="confirmed/modified 需要 action（或 case 有建议动作）")
-        executed = await _execute_action(ports, templates, case, action, req.amount)
+        # 统一执行器：幂等键 + actions 落库 + 重试（actor=human）
+        params = {"order_number": case.order_number or ""}
+        if action == "refund":
+            params["amount"] = req.amount or case.handoff.get("suggested_amount")
+            if not params["amount"]:
+                raise HTTPException(status_code=422, detail="refund 需要 amount 或 handoff.suggested_amount")
+        elif action == "replacement":
+            params["sku"] = case.handoff.get("suggested_sku")
+            if not params["sku"]:
+                raise HTTPException(status_code=422, detail="replacement 需要 handoff.suggested_sku")
+        result = await executor.execute(case, action, params=params, actor=req.reviewer)
+        if result.status == "failed":
+            raise HTTPException(status_code=502, detail=f"动作执行失败: {result.error}")
+        executed = {
+            "action": action,
+            "status": result.status,
+            "action_id": str(result.action_id),
+            "payload": result.payload,
+        }
 
     modified_payload = None
     if req.decision == "modified":
@@ -104,41 +121,3 @@ async def review_case(case_id: UUID, req: ReviewRequest, request: Request) -> di
     )
     return {"case": updated.model_dump(mode="json"), "executed": executed}
 
-
-# ---------- 内部 ----------
-
-
-async def _execute_action(ports: Any, templates: Any, case: Any, action: str, amount: float | None) -> dict[str, Any]:
-    """按动作执行（复用通知邮件模板）。"""
-    order_number = case.order_number or ""
-    if not order_number:
-        raise HTTPException(status_code=422, detail="Case 无订单号，无法执行渠道动作")
-
-    if action == "refund":
-        amt = amount or case.handoff.get("suggested_amount")
-        if not amt:
-            raise HTTPException(status_code=422, detail="refund 需要 amount 或 handoff.suggested_amount")
-        result = await ports.refund(order_number, float(amt))
-        await ports.send_message(order_number, templates.render("refund", order_number=order_number))
-        return {"action": "refund", "amount": amt, "result": result}
-
-    if action == "replacement":
-        sku = case.handoff.get("suggested_sku")
-        if not sku:
-            raise HTTPException(status_code=422, detail="replacement 需要 handoff.suggested_sku")
-        result = await ports.replacement(order_number, sku)
-        tracking = result.get("new_tracking_number", "")
-        await ports.send_message(
-            order_number, templates.render("replacement", order_number=order_number, tracking_number=tracking)
-        )
-        return {"action": "replacement", "result": result}
-
-    if action == "reject":
-        await ports.send_message(order_number, templates.render("reject"))
-        return {"action": "reject"}
-
-    if action == "investigate":
-        await ports.send_message(order_number, templates.render("investigate"))
-        return {"action": "investigate"}
-
-    raise HTTPException(status_code=422, detail=f"未知动作: {action}")
