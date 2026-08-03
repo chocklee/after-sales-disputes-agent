@@ -5,10 +5,30 @@
     "carrier": "UPS",
     "status": "delivered",
     "events": [
-      { "event_type": "picked_up", "occurred_at": "2025-06-02T02:00:00Z", "location": "Shenzhen, CN" },
-      { "event_type": "in_transit", "occurred_at": "2025-06-03T20:00:00Z", "location": "Anchorage, US" },
-      { "event_type": "out_for_delivery", "occurred_at": "2025-06-05T13:00:00Z", "location": "Los Angeles, US" },
-      { "event_type": "delivered", "occurred_at": "2025-06-05T17:30:00Z", "location": "Los Angeles, US", "proof": { "signature": "J. DOE", "address": "123 Main St" } }
+      {
+        "event_type": "picked_up",
+        "occurred_at": "2025-06-02T02:00:00Z",
+        "location": "Shenzhen, CN"
+      },
+      {
+        "event_type": "in_transit",
+        "occurred_at": "2025-06-03T20:00:00Z",
+        "location": "Anchorage, US"
+      },
+      {
+        "event_type": "out_for_delivery",
+        "occurred_at": "2025-06-05T13:00:00Z",
+        "location": "Los Angeles, US"
+      },
+      {
+        "event_type": "delivered",
+        "occurred_at": "2025-06-05T17:30:00Z",
+        "location": "Los Angeles, US",
+        "proof": {
+          "signature": "J. DOE",
+          "address": "123 Main St"
+        }
+      }
     ]
   },
   {
@@ -18,7 +38,11 @@
     "status": "delivered",
     "note": "FBA 订单：亚马逊内部履约，无外部轨迹事件，仅最终状态",
     "events": [
-      { "event_type": "delivered", "occurred_at": "2025-06-04T12:00:00Z", "location": "Dallas, US" }
+      {
+        "event_type": "delivered",
+        "occurred_at": "2025-06-04T12:00:00Z",
+        "location": "Dallas, US"
+      }
     ]
   },
   {
@@ -27,9 +51,24 @@
     "carrier": "UPS",
     "status": "delivered",
     "events": [
-      { "event_type": "picked_up", "occurred_at": "2025-05-21T02:00:00Z", "location": "Shenzhen, CN" },
-      { "event_type": "in_transit", "occurred_at": "2025-05-23T15:00:00Z", "location": "Memphis, US" },
-      { "event_type": "delivered", "occurred_at": "2025-05-25T10:00:00Z", "location": "New York, US", "proof": { "signature": "R. SMITH" } }
+      {
+        "event_type": "picked_up",
+        "occurred_at": "2025-05-21T02:00:00Z",
+        "location": "Shenzhen, CN"
+      },
+      {
+        "event_type": "in_transit",
+        "occurred_at": "2025-05-23T15:00:00Z",
+        "location": "Memphis, US"
+      },
+      {
+        "event_type": "delivered",
+        "occurred_at": "2025-05-25T10:00:00Z",
+        "location": "New York, US",
+        "proof": {
+          "signature": "R. SMITH"
+        }
+      }
     ]
   },
   {
@@ -38,8 +77,16 @@
     "carrier": "YANWEN",
     "status": "in_transit",
     "events": [
-      { "event_type": "picked_up", "occurred_at": "2025-05-26T03:00:00Z", "location": "Yiwu, CN" },
-      { "event_type": "in_transit", "occurred_at": "2025-05-28T10:00:00Z", "location": "Frankfurt, DE" }
+      {
+        "event_type": "picked_up",
+        "occurred_at": "2025-05-26T03:00:00Z",
+        "location": "Yiwu, CN"
+      },
+      {
+        "event_type": "in_transit",
+        "occurred_at": "2025-05-28T10:00:00Z",
+        "location": "Frankfurt, DE"
+      }
     ],
     "anomaly": "stalled_7d: 5/28 后无更新（今天 6/10）"
   },
@@ -49,8 +96,20 @@
     "carrier": "USPS",
     "status": "delivered",
     "events": [
-      { "event_type": "picked_up", "occurred_at": "2025-05-29T01:00:00Z", "location": "Shenzhen, CN" },
-      { "event_type": "delivered", "occurred_at": "2025-06-01T14:00:00Z", "location": "Miami, US", "proof": { "signature": "FRONT DOOR", "address": "88 Bay Rd" } }
+      {
+        "event_type": "picked_up",
+        "occurred_at": "2025-05-29T01:00:00Z",
+        "location": "Shenzhen, CN"
+      },
+      {
+        "event_type": "delivered",
+        "occurred_at": "2025-06-01T14:00:00Z",
+        "location": "Miami, US",
+        "proof": {
+          "signature": "FRONT DOOR",
+          "address": "88 Bay Rd"
+        }
+      }
     ]
   },
   {
@@ -59,9 +118,27 @@
     "carrier": "UPS",
     "status": "returned",
     "events": [
-      { "event_type": "picked_up", "occurred_at": "2025-05-31T02:00:00Z", "location": "Shenzhen, CN" },
-      { "event_type": "exception", "occurred_at": "2025-06-03T11:00:00Z", "location": "Seattle, US", "proof": { "reason": "Incorrect address provided by buyer" } },
-      { "event_type": "exception", "occurred_at": "2025-06-06T09:00:00Z", "location": "Shenzhen, CN", "proof": { "reason": "Returned to sender" } }
+      {
+        "event_type": "picked_up",
+        "occurred_at": "2025-05-31T02:00:00Z",
+        "location": "Shenzhen, CN"
+      },
+      {
+        "event_type": "exception",
+        "occurred_at": "2025-06-03T11:00:00Z",
+        "location": "Seattle, US",
+        "proof": {
+          "reason": "Incorrect address provided by buyer"
+        }
+      },
+      {
+        "event_type": "exception",
+        "occurred_at": "2025-06-06T09:00:00Z",
+        "location": "Shenzhen, CN",
+        "proof": {
+          "reason": "Returned to sender"
+        }
+      }
     ]
   },
   {
@@ -70,8 +147,40 @@
     "carrier": "USPS",
     "status": "delivered",
     "events": [
-      { "event_type": "picked_up", "occurred_at": "2025-06-04T02:00:00Z", "location": "Shenzhen, CN" },
-      { "event_type": "delivered", "occurred_at": "2025-06-06T15:00:00Z", "location": "Chicago, US", "proof": { "signature": "A. LEE" } }
+      {
+        "event_type": "picked_up",
+        "occurred_at": "2025-06-04T02:00:00Z",
+        "location": "Shenzhen, CN"
+      },
+      {
+        "event_type": "delivered",
+        "occurred_at": "2025-06-06T15:00:00Z",
+        "location": "Chicago, US",
+        "proof": {
+          "signature": "A. LEE"
+        }
+      }
+    ]
+  },
+  {
+    "order_number": "240123456789",
+    "tracking_number": "EB42012345678901",
+    "carrier": "USPS",
+    "status": "delivered",
+    "events": [
+      {
+        "event_type": "picked_up",
+        "occurred_at": "2025-06-06T02:00:00Z",
+        "location": "Brooklyn, US"
+      },
+      {
+        "event_type": "delivered",
+        "occurred_at": "2025-06-09T16:45:00Z",
+        "location": "New York, US",
+        "proof": {
+          "signature": "M. WANG"
+        }
+      }
     ]
   }
 ]

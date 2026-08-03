@@ -7,6 +7,10 @@ const STATUS_LABEL = {
   open: "处理中", evidence_collecting: "采证中", adjudicating: "判定中",
   auto_executing: "执行中", awaiting_human: "待人工", closed: "已关闭", escalated: "异常",
 };
+const PLATFORM_LABEL = {
+  amazon: "Amazon", ebay: "eBay", shopee: "Shopee", aliexpress: "AliExpress",
+  temu: "Temu", wish: "Wish", tiktok: "TikTok Shop", other: "独立站/其他",
+};
 const CHANNEL_LABEL = {
   buyer_message: "站内信", email: "邮件", return_request: "退货申请", a2z_claim: "A2Z 索赔",
 };
@@ -300,9 +304,11 @@ async function fetchCases() {
   const status = $("#filter-status").value;
   const band = $("#filter-band").value;
   const channel = $("#filter-channel").value;
+  const platform = $("#filter-platform").value;
   if (status) params.set("status", status);
   if (band) params.set("risk_band", band);
   if (channel) params.set("channel", channel);
+  if (platform) params.set("platform", platform);
 
   const resp = await fetch(`/api/v1/cases?${params}`);
   if (!resp.ok) throw new Error(`加载失败 ${resp.status}`);
@@ -341,6 +347,7 @@ function renderList(cases) {
       <div class="row2">
         <span class="order">${c.order_number || "无订单号"}</span>
         <span>${CHANNEL_LABEL[c.channel] || c.channel}</span>
+        ${c.platform ? `<span class="badge blue">${PLATFORM_LABEL[c.platform] || c.platform}</span>` : ""}
         <span>${(c.created_at || "").slice(0, 10)}</span>
       </div>
       ${verdictLine}
@@ -408,6 +415,7 @@ function renderDetail(c) {
 
     <div class="grid">
       <div class="kv"><div class="k">订单号</div><div class="v">${esc(c.order_number || "—")}</div></div>
+      <div class="kv"><div class="k">平台</div><div class="v">${c.platform ? esc(PLATFORM_LABEL[c.platform] || c.platform) : "—"}</div></div>
       <div class="kv"><div class="k">问题类型</div><div class="v">${esc(ISSUE_LABEL[c.issue_type] || c.issue_type || "—")}</div></div>
       <div class="kv"><div class="k">责任归属</div><div class="v">${esc(LIABILITY_LABEL[c.liability] || c.liability || "—")}</div></div>
       <div class="kv"><div class="k">风险评分</div><div class="v">${c.risk_score != null ? c.risk_score : "—"}</div></div>
@@ -547,7 +555,7 @@ async function refresh() {
 }
 
 $("#btn-refresh").addEventListener("click", refresh);
-["filter-status", "filter-band", "filter-channel"].forEach((id) => {
+["filter-status", "filter-band", "filter-channel", "filter-platform"].forEach((id) => {
   document.getElementById(id).addEventListener("change", refresh);
 });
 

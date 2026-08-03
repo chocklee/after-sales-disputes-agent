@@ -189,6 +189,8 @@ class Pipeline:
         order = await self.ports.get_order(order_number)
         if order is None:
             return {"error": "order_not_found"}
+        # 电商平台：订单快照显式字段优先，否则从站点前缀推断（amazon_us → amazon）
+        case.platform = order.get("platform") or (order.get("marketplace") or "").split("_")[0] or None
 
         # 翻译（真实实现带 sha256 缓存）→ 意图信号（正则快路径，未命中才调 LLM）
         translated = text

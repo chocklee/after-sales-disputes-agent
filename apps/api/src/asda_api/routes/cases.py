@@ -28,14 +28,16 @@ async def list_cases(
     status: str | None = None,
     risk_band: str | None = None,
     channel: str | None = None,
+    platform: str | None = None,
     limit: int = 50,
 ) -> dict[str, Any]:
-    """case 列表（人工工作台首页）。可按 status/risk_band/channel 筛选。"""
+    """case 列表（人工工作台首页）。可按 status/risk_band/channel/platform 筛选。"""
     repo = request.app.state.repo
     cases = await repo.list(
         status=CaseStatus(status) if status else None,
         risk_band=risk_band,
         channel=channel,
+        platform=platform,
         limit=min(limit, 200),
     )
     return {"cases": [c.model_dump(mode="json") for c in cases]}

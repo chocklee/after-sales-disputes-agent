@@ -54,6 +54,7 @@ class Case(BaseModel):
     channel_ref: str  # 幂等去重键：store_id + channel + channel_ref
     order_id: UUID | None = None
     order_number: str | None = None  # 平台订单号（如 113-1234567-8901234）
+    platform: str | None = None  # 电商平台（amazon/ebay/shopee/...，来自订单快照）
     customer_id: UUID | None = None
     issue_type: IssueType | None = None
     liability: Liability | None = None

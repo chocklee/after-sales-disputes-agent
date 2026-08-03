@@ -153,5 +153,14 @@
       "no_order_hint",
       "negative_sentiment"
     ]
+  },
+  {
+    "message_id": "msg_1011",
+    "channel": "buyer_message",
+    "order_hint": "240123456789",
+    "customer_id": "EBAY0001",
+    "sent_at": "2025-06-10T08:00:00Z",
+    "text": "Hi seller, the wallet arrived today but the stitching is coming apart on the side. Can we get a refund or replacement? Thanks!",
+    "lang": "en"
   }
 ]

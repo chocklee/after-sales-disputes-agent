@@ -30,6 +30,7 @@ class CaseORM(Base):
     channel: Mapped[str] = mapped_column(String)
     channel_ref: Mapped[str] = mapped_column(String)
     order_number: Mapped[str | None] = mapped_column(String, nullable=True)
+    platform: Mapped[str | None] = mapped_column(String, nullable=True)
     order_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     customer_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     issue_type: Mapped[str | None] = mapped_column(String, nullable=True)

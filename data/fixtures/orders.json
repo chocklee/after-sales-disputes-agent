@@ -22,7 +22,8 @@
       "state": "CA",
       "zip": "90001"
     },
-    "status": "Shipped"
+    "status": "Shipped",
+    "platform": "amazon"
   },
   {
     "order_number": "113-2233445-6789012",
@@ -47,7 +48,8 @@
       "state": "TX",
       "zip": "75001"
     },
-    "status": "Shipped"
+    "status": "Shipped",
+    "platform": "amazon"
   },
   {
     "order_number": "113-3344556-7890123",
@@ -72,7 +74,8 @@
       "state": "NY",
       "zip": "10001"
     },
-    "status": "Delivered"
+    "status": "Delivered",
+    "platform": "amazon"
   },
   {
     "order_number": "113-4455667-8901234",
@@ -96,7 +99,8 @@
       "country": "DE",
       "zip": "10115"
     },
-    "status": "In Transit"
+    "status": "In Transit",
+    "platform": "amazon"
   },
   {
     "order_number": "113-5566778-9012345",
@@ -121,7 +125,8 @@
       "state": "FL",
       "zip": "33101"
     },
-    "status": "Delivered"
+    "status": "Delivered",
+    "platform": "amazon"
   },
   {
     "order_number": "113-6677889-0123456",
@@ -146,7 +151,8 @@
       "state": "WA",
       "zip": "98001"
     },
-    "status": "Returned"
+    "status": "Returned",
+    "platform": "amazon"
   },
   {
     "order_number": "113-7788990-1234567",
@@ -171,7 +177,8 @@
       "state": "IL",
       "zip": "60601"
     },
-    "status": "Delivered"
+    "status": "Delivered",
+    "platform": "amazon"
   },
   {
     "order_number": "113-8899001-2345678",
@@ -196,7 +203,8 @@
       "state": "TX",
       "zip": "73301"
     },
-    "status": "Shipped"
+    "status": "Shipped",
+    "platform": "amazon"
   },
   {
     "order_number": "113-8899002-3456789",
@@ -220,6 +228,33 @@
       "country": "US",
       "state": "FL",
       "zip": "33101"
+    },
+    "status": "Shipped",
+    "platform": "amazon"
+  },
+  {
+    "order_number": "240123456789",
+    "platform": "ebay",
+    "marketplace": "ebay_us",
+    "fulfillment_channel": "FBM",
+    "purchased_at": "2025-06-05T15:30:00Z",
+    "amount_total": 42.0,
+    "currency": "USD",
+    "customer_id": "EBAY0001",
+    "items": [
+      {
+        "sku": "SKU-E1",
+        "asin": "",
+        "title": "Vintage Leather Wallet",
+        "quantity": 1,
+        "unit_price": 42.0,
+        "category": "accessories"
+      }
+    ],
+    "ship_address": {
+      "country": "US",
+      "state": "NY",
+      "zip": "10001"
     },
     "status": "Shipped"
   }

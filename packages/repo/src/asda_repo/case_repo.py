@@ -30,6 +30,7 @@ def case_to_row(case: Case) -> dict[str, Any]:
         "channel": case.channel.value,
         "channel_ref": case.channel_ref,
         "order_number": case.order_number,
+        "platform": case.platform,
         "order_id": case.order_id,
         "customer_id": case.customer_id,
         "issue_type": case.issue_type.value if case.issue_type else None,
@@ -54,6 +55,7 @@ def row_to_case(row: CaseORM, evidence: list[EvidenceORM] | None = None) -> Case
         channel=_CHANNEL_MAP.get(row.channel, Channel.BUYER_MESSAGE),
         channel_ref=row.channel_ref,
         order_number=row.order_number,
+        platform=row.platform,
         order_id=row.order_id,
         customer_id=row.customer_id,
         issue_type=IssueType(row.issue_type) if row.issue_type else None,
@@ -145,6 +147,7 @@ class CaseRepository:
         status: CaseStatus | None = None,
         risk_band: str | None = None,
         channel: str | None = None,
+        platform: str | None = None,
         limit: int = 50,
     ) -> list[Case]:
         async with self._sf() as session:
@@ -155,6 +158,8 @@ class CaseRepository:
                 stmt = stmt.where(CaseORM.risk_band == risk_band)
             if channel:
                 stmt = stmt.where(CaseORM.channel == channel)
+            if platform:
+                stmt = stmt.where(CaseORM.platform == platform)
             rows = (await session.execute(stmt)).scalars().all()
             cases = []
             for row in rows:
