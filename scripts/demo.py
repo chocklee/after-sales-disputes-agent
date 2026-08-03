@@ -16,8 +16,12 @@ from typing import Any
 from asda_connectors import MockSpApiConnector
 from asda_core.config import get_settings
 from asda_core.models import Verdict
+from asda_core.templates import TemplateStore
+from asda_executors import Executor
 from asda_llm import build_llm_client
 from asda_pipeline import Pipeline
+from asda_rag import EmbeddingClient, PolicyRetriever
+from asda_repo import ActionRepository, CaseRepository, create_engine, create_session_factory
 
 
 class MinimalStubLLM:
@@ -62,7 +66,13 @@ async def main() -> int:
         llm = MinimalStubLLM()
         print("LLM: 演示 stub（未配置 ASDA_LLM_API_KEY）")
 
-    pipeline = Pipeline(ports=ports, llm=llm, settings=settings)
+    # 持久化链路：Case 落库 + 动作执行器（actions 表）+ RAG 政策检索
+    engine = create_engine(settings.database_url)
+    session_factory = create_session_factory(engine)
+    repo = CaseRepository(session_factory)
+    rag = PolicyRetriever(session_factory, EmbeddingClient(settings))
+    executor = Executor(ports=ports, action_repo=ActionRepository(session_factory), templates=TemplateStore(settings.templates_dir))
+    pipeline = Pipeline(ports=ports, llm=llm, settings=settings, repo=repo, rag=rag, executor=executor)
 
     messages = await ports.poll_messages()
     print(f"从 mock 服务器拉取 {len(messages)} 条站内信\n")
@@ -88,7 +98,10 @@ async def main() -> int:
         band = state.get("band").value if state.get("band") else "-"
         print(f"{m['message_id']:<12}{case.status.value:<18}{band:<8}"
               f"{case.issue_type.value + '/' + liability if case.issue_type else '-':<28}{action}")
-    print("\n演示完成：规则命中场景自动执行，风险场景转人工（交接包在 case.handoff）。")
+    print("\n演示完成：结果已落库（cases/actions），可用 API 查询：")
+    print("  curl localhost:8000/api/v1/cases")
+    print("  curl localhost:8000/api/v1/cases/{id}/handoff")
+    await engine.dispose()
     return 0
 
 

@@ -33,7 +33,7 @@ async def main(file: str) -> int:
             print("（dry-run：校验通过，未入库）")
             return 0
         embedder = EmbeddingClient(get_settings())
-        mode = "真实 embedding" if embedder._client is not None else "hash 向量（未配置 key）"
+        mode = "真实 embedding（LangChain）" if embedder._embeddings is not None else "hash 向量（未配置 key）"
         inserted = await ingest_policies(session_factory, policies, embedder)
         print(f"政策文件 {file}: {len(policies)} 条，新增入库 {inserted} 条（{mode}）")
         return 0
