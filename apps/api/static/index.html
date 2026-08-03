@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ASDA 售后工作台</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <header class="brand">
+      <div class="brand-title">ASDA 售后工作台</div>
+      <div class="brand-sub">跨境售后纠纷 Agent</div>
+    </header>
+
+    <div class="filters">
+      <div class="filter-group">
+        <label>状态</label>
+        <select id="filter-status">
+          <option value="">全部</option>
+          <option value="awaiting_human">待人工复核</option>
+          <option value="closed">已关闭</option>
+          <option value="escalated">异常升级</option>
+          <option value="open">处理中</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label>风险档位</label>
+        <select id="filter-band">
+          <option value="">全部</option>
+          <option value="green">绿 · 自动</option>
+          <option value="yellow">黄 · 确认</option>
+          <option value="red">红 · 人工</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label>渠道</label>
+        <select id="filter-channel">
+          <option value="">全部</option>
+          <option value="buyer_message">站内信</option>
+          <option value="email">邮件</option>
+          <option value="return_request">退货申请</option>
+          <option value="a2z_claim">A-to-Z 索赔</option>
+        </select>
+      </div>
+      <button id="btn-refresh" class="btn">刷新</button>
+    </div>
+
+    <div class="list-head">
+      <span id="list-count">—</span>
+      <span class="muted">个案件</span>
+    </div>
+    <div id="case-list" class="case-list"></div>
+  </aside>
+
+  <main class="detail">
+    <div id="detail-empty" class="empty">
+      <div class="empty-title">选择左侧案件查看详情</div>
+      <div class="empty-sub muted">支持人工复核：确认 / 修改 / 拒绝</div>
+    </div>
+    <div id="detail-body" class="detail-body hidden"></div>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

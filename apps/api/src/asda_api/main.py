@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from asda_core.config import get_settings
 from asda_pipeline.templates import TemplateStore
 from asda_repo import CaseRepository, create_engine, create_session_factory
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 
 def create_app(
@@ -35,6 +38,14 @@ def create_app(
             await engine.dispose()
 
     app = FastAPI(title="ASDA 售后纠纷 Agent — 人工工作台 API", version="0.1.0", lifespan=lifespan)
+    static_dir = Path(__file__).resolve().parents[2] / "static"
+    if static_dir.exists():
+        # 静态工作台（API 路由优先，mount 放最后）
+        app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+        @app.get("/", include_in_schema=False)
+        async def workbench():
+            return FileResponse(static_dir / "index.html")
     templates = templates or TemplateStore(get_settings().templates_dir)
     app.state.repo = CaseRepository(session_factory)
     app.state.ports = ports
