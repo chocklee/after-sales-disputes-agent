@@ -28,6 +28,7 @@ from langgraph.graph import END, StateGraph
 
 from asda_pipeline.evidence import EvidenceBundle, compute_evidence_score, damage_report_delay_days
 from asda_pipeline.ports import EvidencePorts, LLMPorts
+from asda_pipeline.templates import TemplateStore
 
 ORDER_RE = re.compile(r"\d{3}-\d{7}-\d{7}")
 
@@ -60,6 +61,7 @@ class Pipeline:
         self.ports = ports
         self.llm = llm
         self.settings = settings or get_settings()
+        self._templates = TemplateStore(self.settings.templates_dir)
         self.graph = self._build()
 
     # ---------- 节点 ----------
@@ -108,6 +110,8 @@ class Pipeline:
                 claimed_lost_after_delivery=_LOST_CLAIM_RE.search(text) is not None,
                 damage_report_delay_days=damage_report_delay_days([event], delivered_at),
                 has_external_tracking=tracking.get("carrier", "").upper() != "AMZN",
+                stalled_threshold_days=self.settings.logistics_stalled_days,
+                no_pickup_threshold_hours=self.settings.logistics_no_pickup_hours,
             )
 
         # 翻译（真实实现带 sha256 缓存；此处直接调用）
@@ -197,6 +201,10 @@ class Pipeline:
             verdict_confidence=verdict.confidence,
             has_policy_citation=bool(verdict.policy_citations),
             sku_in_manual_review=sku_in_manual_review,
+            g2_a2z_count=self.settings.gate_g2_a2z_count,
+            g2_refund_rate=self.settings.gate_g2_refund_rate,
+            g3_evidence_min=self.settings.gate_g3_evidence_min,
+            g4_confidence_min=self.settings.gate_g4_confidence_min,
         )
         score = risk_score(
             amount=amount,
@@ -206,6 +214,7 @@ class Pipeline:
             threatens_review=_REVIEW_THREAT_RE.search(text) is not None,
             auto_refund_limit=self.settings.auto_refund_limit,
             weights=self.settings.risk_weights,
+            buyer_weights=self.settings.buyer_risk_weights,
         )
         band, gates = decide_band(score, gates, self.settings)
         if verdict.needs_human and band == RiskBand.GREEN:
@@ -229,7 +238,7 @@ class Pipeline:
         try:
             if verdict.suggested_action == "refund":
                 await self.ports.refund(order_number, float(order.get("amount_total") or 0.0))
-                await self._notify(order_number, f"Dear customer, we have issued a full refund for order {order_number}.")
+                await self._notify(order_number, self._templates.render("refund", order_number=order_number))
             elif verdict.suggested_action == "replacement":
                 try:
                     result = await self.ports.replacement(order_number, sku)
@@ -237,11 +246,14 @@ class Pipeline:
                     # 无库存/补发失败 → 转人工，建议退款
                     return {"error": "replacement_failed"}
                 tracking = result.get("new_tracking_number", "")
-                await self._notify(order_number, f"Dear customer, your replacement has been shipped. New tracking number: {tracking}.")
+                await self._notify(
+                    order_number,
+                    self._templates.render("replacement", order_number=order_number, tracking_number=tracking),
+                )
             elif verdict.suggested_action == "reject":
-                await self._notify(order_number, "Dear customer, after review we are unable to approve this request per our return policy.")
+                await self._notify(order_number, self._templates.render("reject"))
             elif verdict.suggested_action == "investigate":
-                await self._notify(order_number, "Dear customer, our records show delivery confirmation. We are investigating and will follow up.")
+                await self._notify(order_number, self._templates.render("investigate"))
             else:  # escalate 及其他 → 人工
                 return {"error": "action_needs_human"}
         except Exception as e:  # 无库存 422 / API 失败 → 转人工

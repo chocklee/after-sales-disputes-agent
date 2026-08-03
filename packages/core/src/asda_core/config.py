@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     llm_base_url: str | None = None  # OpenAI 兼容端点：DeepSeek/Qwen/GLM/Kimi/OpenRouter/本地 vLLM 等
     llm_vision_model: str | None = None  # 图片分析专用视觉模型（如主模型无视觉，如 DeepSeek）；空则用主模型
     prompts_dir: Path = Path("data/prompts")  # system prompt 模板目录（adjudicate/image_analysis/extract_order/translate.md）
+    templates_dir: Path = Path("data/templates")  # 通知邮件模板目录（refund/replacement/reject/investigate.md）
 
     # --- Mock 环境 ---
     mock_base_url: str = "http://localhost:8100"
@@ -43,6 +44,17 @@ class Settings(BaseSettings):
     risk_weights: dict[str, float] = DEFAULT_RISK_WEIGHTS
     risk_green_threshold: float = 0.35
     risk_yellow_threshold: float = 0.65
+
+    # --- 物流判定阈值（规则引擎，可配置） ---
+    logistics_stalled_days: int = 7  # 转运停滞多少天算异常（stalled_7d）
+    logistics_no_pickup_hours: int = 48  # 揽收超多少小时无扫描（no_pickup_48h）
+
+    # --- 风险闸门阈值（硬闸门 G2-G4 与买家评分权重） ---
+    gate_g2_a2z_count: int = 2  # 买家近 90 天 A2Z 次数 >= 此值 → 恶意嫌疑
+    gate_g2_refund_rate: float = 0.30  # 买家 90 天退款率 > 此值 → 恶意嫌疑
+    gate_g3_evidence_min: float = 0.4  # 证据充分度 < 此值 → G3 证据不足
+    gate_g4_confidence_min: float = 0.6  # 裁决置信度 < 此值或无引用 → G4 政策模糊
+    buyer_risk_weights: dict[str, float] = {"a2z": 0.6, "refund": 0.4}  # 买家评分内部分量权重
 
 
 @lru_cache

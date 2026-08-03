@@ -59,11 +59,14 @@ def analyze_shipment(
     claimed_lost_after_delivery: bool = False,
     damage_report_delay_days: int | None = None,
     has_external_tracking: bool = True,
+    stalled_threshold_days: int = STALLED_THRESHOLD_DAYS,
+    no_pickup_threshold_hours: int = NO_PICKUP_THRESHOLD_HOURS,
 ) -> LogisticsAnalysis:
     """从轨迹事件序列识别物流异常。
 
     - claimed_lost_after_delivery: 已签收但买家声称未收到（R1 争议信号）
     - damage_report_delay_days: 签收后多少天才报破损（> grace days 则置信度下调信号）
+    - stalled_threshold_days / no_pickup_threshold_hours: 阈值可配置（ASDA_LOGISTICS_*）
     """
     now = now or datetime.now(UTC)
     sorted_events = sorted(events, key=lambda e: e.occurred_at)
@@ -82,17 +85,17 @@ def analyze_shipment(
             photo=bool(delivered_event.proof.get("photo")),
         )
 
-    # 揽收超 48h 无扫描：无任何事件，或首事件距今超阈值仍未揽收
+    # 揽收超阈值无扫描：无任何事件，或首事件距今超阈值仍未揽收
     picked_up = any(e.event_type == "picked_up" for e in sorted_events)
     if not picked_up and not delivered:
-        first = sorted_events[0].occurred_at if sorted_events else now - timedelta(hours=NO_PICKUP_THRESHOLD_HOURS + 1)
-        if (now - first) > timedelta(hours=NO_PICKUP_THRESHOLD_HOURS):
+        first = sorted_events[0].occurred_at if sorted_events else now - timedelta(hours=no_pickup_threshold_hours + 1)
+        if (now - first) > timedelta(hours=no_pickup_threshold_hours):
             anomalies.append(LogisticsAnomaly(type="no_pickup_48h", last_event_at=sorted_events[-1].occurred_at if sorted_events else None))
 
-    # 中途停滞超 7 天且未妥投
+    # 中途停滞超阈值且未妥投
     if not delivered and sorted_events:
         last = sorted_events[-1]
-        if (now - last.occurred_at) > timedelta(days=STALLED_THRESHOLD_DAYS):
+        if (now - last.occurred_at) > timedelta(days=stalled_threshold_days):
             anomalies.append(
                 LogisticsAnomaly(type="stalled_7d", last_event_at=last.occurred_at, location=last.location)
             )

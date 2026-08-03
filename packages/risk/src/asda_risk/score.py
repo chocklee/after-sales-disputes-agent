@@ -25,12 +25,16 @@ def _amount_score(amount: float, auto_refund_limit: float) -> float:
     return min(amount / auto_refund_limit, 1.0)
 
 
-def _buyer_score(profile: BuyerProfile | None) -> float:
+DEFAULT_BUYER_WEIGHTS = {"a2z": 0.6, "refund": 0.4}
+
+
+def _buyer_score(profile: BuyerProfile | None, weights: dict[str, float] | None = None) -> float:
     if profile is None:
         return 0.2  # 画像缺失：中性偏低（冷启动期由其他因子兜底）
+    w = weights or DEFAULT_BUYER_WEIGHTS
     a2z = min(profile.a2z_count_90d / 3, 1.0)
     refund = min(profile.refund_rate_90d / 0.3, 1.0)
-    return min(0.6 * a2z + 0.4 * refund, 1.0)
+    return min(w["a2z"] * a2z + w["refund"] * refund, 1.0)
 
 
 def hard_gates(
@@ -42,16 +46,20 @@ def hard_gates(
     verdict_confidence: float,
     has_policy_citation: bool,
     sku_in_manual_review: bool,
+    g2_a2z_count: int = 2,
+    g2_refund_rate: float = 0.30,
+    g3_evidence_min: float = 0.4,
+    g4_confidence_min: float = 0.6,
 ) -> list[str]:
-    """返回命中的闸门列表（G1..G5）；空列表 = 无闸门命中。"""
+    """返回命中的闸门列表（G1..G5）；空列表 = 无闸门命中。阈值可配置（ASDA_GATE_*）。"""
     gates: list[str] = []
     if amount > auto_refund_limit:
         gates.append("G1")
-    if buyer is not None and (buyer.a2z_count_90d >= 2 or buyer.refund_rate_90d > 0.30):
+    if buyer is not None and (buyer.a2z_count_90d >= g2_a2z_count or buyer.refund_rate_90d > g2_refund_rate):
         gates.append("G2")
-    if evidence_score < 0.4:
+    if evidence_score < g3_evidence_min:
         gates.append("G3")
-    if not has_policy_citation or verdict_confidence < 0.6:
+    if not has_policy_citation or verdict_confidence < g4_confidence_min:
         gates.append("G4")
     if sku_in_manual_review:
         gates.append("G5")
@@ -67,12 +75,13 @@ def risk_score(
     threatens_review: bool,
     auto_refund_limit: float,
     weights: dict[str, float] | None = None,
+    buyer_weights: dict[str, float] | None = None,
 ) -> float:
     """加权评分，0~1。证据越弱分越高；威胁差评加满情绪项。"""
     w = weights or DEFAULT_RISK_WEIGHTS
     return (
         w["amount"] * _amount_score(amount, auto_refund_limit)
-        + w["buyer"] * _buyer_score(buyer)
+        + w["buyer"] * _buyer_score(buyer, buyer_weights)
         + w["evidence"] * (1.0 - min(max(evidence_score, 0.0), 1.0))
         + w["policy"] * (1.0 - min(max(verdict_confidence, 0.0), 1.0))
         + w["sentiment"] * (1.0 if threatens_review else 0.0)
