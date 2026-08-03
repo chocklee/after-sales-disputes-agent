@@ -95,3 +95,17 @@ class AuditLogORM(Base):
     action: Mapped[str] = mapped_column(String)
     detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class HumanReviewORM(Base):
+    """学习闭环：人工对 Agent 建议的确认/修改/拒绝记录。"""
+
+    __tablename__ = "human_reviews"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    case_id: Mapped[UUID] = mapped_column(ForeignKey("cases.id"))
+    suggested: Mapped[dict[str, Any]] = mapped_column(JSONB)  # Agent 当时的判定+草稿
+    decision: Mapped[str] = mapped_column(String)  # confirmed|modified|rejected
+    modified_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    reviewer: Mapped[str | None] = mapped_column(String, nullable=True)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

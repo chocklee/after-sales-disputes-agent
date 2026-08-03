@@ -1,0 +1,20 @@
+[project]
+name = "asda-api"
+version = "0.1.0"
+description = "人工工作台后端 API：case 列表/详情/交接包/人工复核"
+requires-python = ">=3.11"
+dependencies = [
+    "asda-core>=0.1.0",
+    "asda-repo>=0.1.0",
+    "asda-pipeline>=0.1.0",
+    "asda-connectors>=0.1.0",
+    "fastapi>=0.141.1",
+    "uvicorn>=0.52.1",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

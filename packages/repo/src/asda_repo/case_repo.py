@@ -7,14 +7,14 @@
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from asda_core.enums import CaseStatus, Channel, EvidenceType, IssueType, Liability, RiskBand
 from asda_core.models import Case, EvidenceItem, Verdict
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from asda_repo.orm import CaseORM, EvidenceORM
+from asda_repo.orm import AuditLogORM, CaseORM, EvidenceORM, HumanReviewORM
 
 _CHANNEL_MAP = {c.value: c for c in Channel}
 
@@ -162,6 +162,50 @@ class CaseRepository:
             return cases
 
     # ---------- 内部 ----------
+
+    async def record_review_and_close(
+        self,
+        case: Case,
+        *,
+        decision: str,
+        modified_payload: dict[str, Any] | None = None,
+        reviewer: str = "human",
+        note: str | None = None,
+    ) -> Case:
+        """人工复核落库（单事务）：case 终态 closed + human_reviews + audit_logs。
+
+        decision: confirmed | modified | rejected（IMPLEMENTATION.md §6.7/6.9）
+        """
+        from datetime import UTC
+        from datetime import datetime as dt
+
+        case.transition(CaseStatus.CLOSED)
+        async with self._sf() as session:
+            async with session.begin():
+                row = (await session.execute(select(CaseORM).where(CaseORM.id == case.id))).scalar_one()
+                for key, value in case_to_row(case).items():
+                    setattr(row, key, value)
+                session.add(
+                    HumanReviewORM(
+                        id=uuid4(),
+                        case_id=case.id,
+                        suggested=case.verdict.model_dump() if case.verdict else {},
+                        decision=decision,
+                        modified_payload=modified_payload,
+                        reviewer=reviewer,
+                        reviewed_at=dt.now(UTC),
+                    )
+                )
+                session.add(
+                    AuditLogORM(
+                        case_id=case.id,
+                        actor=reviewer,
+                        action=f"human.reviewed:{decision}",
+                        detail={"note": note} if note else None,
+                        created_at=dt.now(UTC),
+                    )
+                )
+        return case
 
     @staticmethod
     async def _load_case(session: AsyncSession, row: CaseORM) -> Case:

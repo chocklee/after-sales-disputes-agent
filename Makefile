@@ -34,6 +34,10 @@ smoke:
 env:
 	cp -n .env.example .env || true
 
+## 启动人工工作台 API（:8000，需 make infra + make mock）
+api:
+	$(VENV)/python -m uvicorn asda_api.main:app --port 8000
+
 ## 应用数据库迁移（需先 make infra）
 migrate:
 	$(VENV)/python scripts/migrate.py

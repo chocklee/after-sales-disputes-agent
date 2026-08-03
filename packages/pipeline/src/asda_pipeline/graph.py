@@ -297,6 +297,9 @@ class Pipeline:
             "suggested_liability": verdict.liability.value if verdict else "undetermined",
             "suggested_action": ("refund" if error == "replacement_failed"
                                  else (verdict.suggested_action if verdict else "escalate")),
+            # 人工确认执行时需要：建议退款金额 / 补发 SKU（来自订单快照）
+            "suggested_amount": float(state["bundle"].order.get("amount_total") or 0.0) if state.get("bundle") and state["bundle"].order else None,
+            "suggested_sku": (state["bundle"].order.get("items") or [{}])[0].get("sku") if state.get("bundle") and state["bundle"].order else None,
             "confidence": verdict.confidence if verdict else 0.0,
             "risk_flags": state.get("gates", []),
             "error": error,
