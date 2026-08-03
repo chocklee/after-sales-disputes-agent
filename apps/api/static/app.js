@@ -12,6 +12,140 @@ const CHANNEL_LABEL = {
 };
 const ACTION_LABEL = { refund: "退款", replacement: "补发", reject: "拒绝", investigate: "调查", escalate: "转人工" };
 
+/* ---------- 证据链可读渲染 ---------- */
+const EVIDENCE_LABEL = {
+  message_text: "买家消息", order_snapshot: "订单快照", logistics_event: "物流分析",
+  tracking_events: "物流轨迹", image_analysis: "图片分析", policy_citation: "政策引用",
+  signal_analysis: "意图信号",
+};
+const TRACK_EVENT_LABEL = {
+  picked_up: "已揽收", in_transit: "运输中", out_for_delivery: "派送中",
+  delivered: "已签收", failed: "派送失败", returned: "退回寄件人",
+  exception: "异常", unknown: "未知",
+};
+const ANOMALY_LABEL = {
+  no_pickup_48h: "揽收超 48h", stalled_7d: "转运停滞超 7 天",
+  delivery_failed: "派送失败", returned_to_sender: "退回寄件人",
+  delivered_but_claimed_lost: "签收争议（买家称未收到）", late_damage_report: "延迟报破损",
+};
+const SIGNAL_LABEL = { reports_lost: "声称未收到", address_error: "地址错误", threatens_review: "威胁差评/投诉" };
+
+function fmtTime(s) {
+  if (!s) return "—";
+  return String(s).replace("T", " ").replace("Z", "").slice(0, 16);
+}
+
+function evSection(inner, raw) {
+  // 主视图可读；原始 JSON 折叠保留（审计用）
+  return `<div class="ev-card">${inner}
+    <details class="ev-raw"><summary>查看原始数据</summary><pre>${esc(raw)}</pre></details>
+  </div>`;
+}
+
+function renderEvidenceList(evidence) {
+  return (evidence || []).map((e) => {
+    const p = e.payload || {};
+    const raw = JSON.stringify(p, null, 1);
+    const head = `<div class="ev-head"><span class="e-type">${esc(EVIDENCE_LABEL[e.evidence_type] || e.evidence_type)}</span>
+      <span class="muted">${fmtTime(e.created_at)}</span></div>`;
+
+    switch (e.evidence_type) {
+      case "message_text":
+        return evSection(`${head}<div class="ev-msg">${esc(p.text || "")}</div>`
+          + (p.event_id ? `<div class="muted">事件 ${esc(p.event_id)}</div>` : ""), raw);
+
+      case "signal_analysis": {
+        const signals = Object.entries(SIGNAL_LABEL).map(([k, label]) =>
+          `<span class="sig ${p[k] ? "on" : "off"}">${p[k] ? "●" : "○"} ${label}</span>`
+        ).join(" ");
+        const hint = p.issue_hint ? `<div class="muted">问题概括：${esc(p.issue_hint)}</div>` : "";
+        return evSection(`${head}<div class="ev-signals">${signals}</div>${hint}`, raw);
+      }
+
+      case "order_snapshot": {
+        const items = (p.items || []).map((i) =>
+          `<div class="ev-line"><span class="ev-title">${esc(i.title || i.sku || "—")}</span>`
+          + `<span class="muted">SKU ${esc(i.sku || "—")} × ${i.quantity ?? 1}${i.category ? ` · ${esc(i.category)}` : ""}</span>`
+          + `<span>${esc(p.currency || "")} ${i.unit_price ?? ""}</span></div>`
+        ).join("");
+        return evSection(`${head}
+          <div class="ev-grid">
+            <div class="kv"><div class="k">订单号</div><div class="v">${esc(p.order_number || "—")}</div></div>
+            <div class="kv"><div class="k">金额</div><div class="v">${esc(p.currency || "")} ${esc(p.amount_total ?? "—")}</div></div>
+            <div class="kv"><div class="k">购买时间</div><div class="v">${fmtTime(p.purchased_at)}</div></div>
+            <div class="kv"><div class="k">履约渠道</div><div class="v">${esc(p.fulfillment_channel || "—")}</div></div>
+          </div>
+          ${items ? `<div class="ev-sub">商品明细</div>${items}` : ""}`, raw);
+      }
+
+      case "tracking_events": {
+        const events = (p.events || []).map((ev) => {
+          const proofHtml = ev.proof
+            ? `<div class="muted">签收证明：${esc(ev.proof.signature || ev.proof.reason || "")}${ev.proof.address ? ` · ${esc(ev.proof.address)}` : ""}${ev.proof.photo ? " · 照片" : ""}</div>`
+            : "";
+          return `<div class="tl-item">
+            <div class="tl-dot ${ev.event_type === "delivered" ? "ok" : ""}"></div>
+            <div class="tl-body">
+              <div class="tl-head"><span class="tl-type">${esc(TRACK_EVENT_LABEL[ev.event_type] || ev.event_type)}</span>
+                <span class="muted">${fmtTime(ev.occurred_at)}</span></div>
+              ${ev.location ? `<div class="muted">${esc(ev.location)}</div>` : ""}
+              ${proofHtml}
+            </div>
+          </div>`;
+        }).join("");
+        const carrier = [p.carrier, p.tracking_number].filter(Boolean).join(" · ");
+        return evSection(`${head}${carrier ? `<div class="ev-sub">${esc(carrier)}</div>` : ""}
+          <div class="timeline">${events || `<div class="muted">无轨迹事件</div>`}</div>`, raw);
+      }
+
+      case "logistics_event": {
+        const anomalies = (p.anomalies || []).map((a) =>
+          `<div class="ev-line"><span class="badge red">${esc(ANOMALY_LABEL[a.type] || a.type)}</span>`
+          + `${a.reason ? `<span class="muted">${esc(a.reason)}</span>` : ""}`
+          + `${a.location ? `<span class="muted">${esc(a.location)}</span>` : ""}</div>`
+        ).join("");
+        const proof = p.delivery_proof || {};
+        const proofParts = [
+          proof.signature && `签名 ${esc(proof.signature)}`,
+          proof.address && `地址 ${esc(proof.address)}`,
+          proof.photo && "附照片",
+        ].filter(Boolean);
+        return evSection(`${head}
+          <div class="ev-grid">
+            <div class="kv"><div class="k">是否签收</div><div class="v">${p.delivered ? "已签收" : "未签收"}</div></div>
+            <div class="kv"><div class="k">签收时间</div><div class="v">${fmtTime(p.delivered_at)}</div></div>
+            <div class="kv"><div class="k">运输天数</div><div class="v">${p.time_in_transit_days ?? "—"}</div></div>
+            <div class="kv"><div class="k">外部轨迹</div><div class="v">${p.has_external_tracking ? "有" : "无（FBA）"}</div></div>
+          </div>
+          ${proofParts.length ? `<div class="ev-sub">签收证明</div><div class="muted">${proofParts.join(" · ")}</div>` : ""}
+          ${anomalies ? `<div class="ev-sub">物流异常</div>${anomalies}` : ""}`, raw);
+      }
+
+      case "image_analysis": {
+        const damage = p.has_damage
+          ? `<span class="badge red">破损：${esc(p.damage_type || "—")}${p.damage_severity ? `（${esc(p.damage_severity)}）` : ""}</span>`
+          : `<span class="badge green">无明显破损</span>`;
+        const conf = p.confidence != null ? `置信度 ${(p.confidence * 100).toFixed(0)}%` : "";
+        return evSection(`${head}<div class="ev-line">${damage} <span class="muted">${esc(p.image_ref || "")} · ${conf}</span></div>`
+          + (p.summary_en ? `<div class="muted">${esc(p.summary_en)}</div>` : ""), raw);
+      }
+
+      case "policy_citation":
+        return evSection(`${head}<div class="ev-line"><span class="ev-title">${esc(p.policy_id || "—")}</span>
+          <span class="muted">${esc(p.relevance || "")}</span></div>`, raw);
+
+      default: {
+        // 未知类型降级：按 key: value 平铺（不再裸 JSON）
+        const rows = Object.entries(p).map(([k, v]) => {
+          const val = typeof v === "object" && v !== null ? JSON.stringify(v) : String(v ?? "");
+          return `<div class="ev-line"><span class="k">${esc(k)}</span><span class="muted">${esc(val).slice(0, 120)}</span></div>`;
+        }).join("");
+        return evSection(`${head}${rows || `<div class="muted">无内容</div>`}`, raw);
+      }
+    }
+  }).join("") || `<div class="muted">无证据记录</div>`;
+}
+
 let currentCaseId = null;
 let currentCase = null;
 
@@ -96,10 +230,7 @@ function renderDetail(c) {
   const v = c.verdict || {};
   const h = c.handoff || {};
 
-  const evidenceHtml = (c.evidence || []).map((e) =>
-    `<div class="evidence-item"><span class="e-type">${esc(e.evidence_type)}</span>
-     <div class="e-payload">${esc(JSON.stringify(e.payload).slice(0, 300))}</div></div>`
-  ).join("") || `<div class="muted">无证据记录</div>`;
+  const evidenceHtml = renderEvidenceList(c.evidence);
 
   const reviewable = c.status === "awaiting_human" || c.status === "escalated";
   const reviewHtml = reviewable ? `
