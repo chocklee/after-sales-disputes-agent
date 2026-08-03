@@ -92,6 +92,9 @@ async def main() -> int:
         }
         state = await pipeline.run(event)
         case = state["case"]
+        if state.get("skip"):
+            print(f"{m['message_id']:<12}{'已存在(幂等跳过)':<18}   （该事件已有终态 case，不重复处理）")
+            continue
         verdict = state.get("verdict")
         liability = verdict.liability.value if verdict else "-"
         action = verdict.suggested_action if verdict else "-"

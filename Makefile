@@ -3,7 +3,7 @@
 
 VENV := .venv/bin
 
-.PHONY: install infra mock seed-mail test smoke env api demo migrate env-check lint \
+.PHONY: install infra mock seed-mail test smoke env api demo reset-cases migrate env-check lint \
         fetch-policy policy-validate policy-coverage policy-check ingest-policies
 
 ## 安装依赖（venv + 全部包 editable 安装 + 开发工具）
@@ -47,6 +47,10 @@ api:
 ## 流水线端到端演示：处理 mock 消息 → 裁决 → 落库（需 make infra + make mock + make migrate）
 demo:
 	$(VENV)/python scripts/demo.py
+
+## 清空业务数据（重跑 demo 前用；政策库/表结构保留）
+reset-cases:
+	$(VENV)/python scripts/reset_data.py
 
 ## 应用数据库迁移（需先 make infra）
 migrate:
