@@ -186,7 +186,7 @@ def test_embedding_failure_falls_back_to_hash(caplog):
     async def boom(texts):
         raise RuntimeError("simulated embedding failure")
 
-    client._embeddings.aembed_documents = boom
+    object.__setattr__(client._embeddings, "aembed_documents", boom)  # pydantic 模型用 object 级赋值
     vec = asyncio.run(client.embed(["hello"]))
     assert len(vec[0]) == EC.EMBED_DIM  # hash 向量兜底
     assert vec[0] == EC._hash_embed("hello")
