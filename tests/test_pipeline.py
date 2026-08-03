@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 from asda_core.config import get_settings
 from asda_core.enums import CaseStatus, RiskBand
 from asda_pipeline import Pipeline
+
 from tests.fakes import FakeLLM, FakePorts, make_event
 
 # fixtures 里德语丢件消息的原文（FakeLLM 有对应翻译）

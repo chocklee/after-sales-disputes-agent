@@ -19,15 +19,15 @@ from types import SimpleNamespace
 from typing import Any, TypedDict
 from uuid import uuid4
 
-from langgraph.graph import END, StateGraph
-
 from asda_core.config import Settings, get_settings
-from asda_core.enums import CaseStatus, Channel, EvidenceType, IssueType, Liability, RiskBand
-from asda_core.models import Case, PolicyCitation, Verdict
-from asda_pipeline.evidence import EvidenceBundle, compute_evidence_score, damage_report_delay_days
-from asda_pipeline.ports import EvidencePorts, LLMPorts
+from asda_core.enums import CaseStatus, Channel, EvidenceType, RiskBand
+from asda_core.models import Case, Verdict
 from asda_risk import decide_band, hard_gates, risk_score
 from asda_rules import RuleInput, TrackingEvent, adjudicate_by_rules, analyze_shipment
+from langgraph.graph import END, StateGraph
+
+from asda_pipeline.evidence import EvidenceBundle, compute_evidence_score, damage_report_delay_days
+from asda_pipeline.ports import EvidencePorts, LLMPorts
 
 ORDER_RE = re.compile(r"\d{3}-\d{7}-\d{7}")
 
@@ -84,7 +84,8 @@ class Pipeline:
 
         text = event.get("text") or ""
         # 订单号：事件 hint 优先，其次正则抽取（抽取失败 → 转人工，禁止猜测）
-        order_number = event.get("order_hint") or (ORDER_RE.search(text).group(0) if ORDER_RE.search(text) else None)
+        match = ORDER_RE.search(text)
+        order_number = event.get("order_hint") or (match.group(0) if match else None)
         case.order_number = order_number
         if not order_number:
             return {"error": "order_not_found"}

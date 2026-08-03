@@ -16,11 +16,10 @@ import hashlib
 import json
 from typing import Any
 
-from openai import AsyncOpenAI
-
 from asda_core.config import Settings
 from asda_core.enums import IssueType, Liability
 from asda_core.models import PolicyCitation, Verdict
+from openai import AsyncOpenAI
 
 
 class LLMError(RuntimeError):

@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
-
 from asda_rules.logistics import LogisticsAnalysis
+from pydantic import BaseModel, Field
 
 
 class ImageAnalysis(BaseModel):

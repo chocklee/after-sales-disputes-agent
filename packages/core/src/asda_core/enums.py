@@ -3,17 +3,17 @@
 与 IMPLEMENTATION.md §4（DDL 枚举值）保持一致。
 """
 
-from enum import Enum
+from enum import StrEnum
 
 
-class Channel(str, Enum):
+class Channel(StrEnum):
     EMAIL = "email"
     BUYER_MESSAGE = "buyer_message"
     RETURN_REQUEST = "return_request"
     A2Z_CLAIM = "a2z_claim"
 
 
-class IssueType(str, Enum):
+class IssueType(StrEnum):
     LOST = "lost"
     DAMAGED = "damaged"
     QUALITY = "quality"
@@ -22,14 +22,14 @@ class IssueType(str, Enum):
     OTHER = "other"
 
 
-class Liability(str, Enum):
+class Liability(StrEnum):
     BUYER = "buyer"
     SELLER = "seller"
     CARRIER = "carrier"
     UNDETERMINED = "undetermined"
 
 
-class CaseStatus(str, Enum):
+class CaseStatus(StrEnum):
     OPEN = "open"
     EVIDENCE_COLLECTING = "evidence_collecting"
     ADJUDICATING = "adjudicating"
@@ -39,13 +39,13 @@ class CaseStatus(str, Enum):
     ESCALATED = "escalated"
 
 
-class RiskBand(str, Enum):
+class RiskBand(StrEnum):
     GREEN = "green"
     YELLOW = "yellow"
     RED = "red"
 
 
-class ActionType(str, Enum):
+class ActionType(StrEnum):
     REFUND = "refund"
     REPLACEMENT = "replacement"
     EMAIL = "email"
@@ -53,14 +53,14 @@ class ActionType(str, Enum):
     REJECT_RETURN = "reject_return"
 
 
-class ActionStatus(str, Enum):
+class ActionStatus(StrEnum):
     PENDING = "pending"
     SUCCESS = "success"
     FAILED = "failed"
     REVERTED = "reverted"
 
 
-class EvidenceType(str, Enum):
+class EvidenceType(StrEnum):
     LOGISTICS_EVENT = "logistics_event"
     IMAGE_ANALYSIS = "image_analysis"
     POLICY_CITATION = "policy_citation"

@@ -15,7 +15,7 @@ Mock 服务器：模拟 SP-API 与物流聚合 API 的关键端点。
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +59,7 @@ def _shift_timestamps(data: Any) -> None:
     _all_ts(data, stamps)
     if not stamps:
         return
-    delta = datetime.now(timezone.utc) - max(stamps)
+    delta = datetime.now(UTC) - max(stamps)
     if delta.total_seconds() < 3600:
         return  # 已足够新
 
@@ -159,7 +159,7 @@ def send_message(req: SendMessageRequest) -> dict[str, Any]:
     key = f"{req.order_id}:{req.body}"
     if key in _SENT_MESSAGES:
         return _SENT_MESSAGES[key]
-    record = {"message_id": f"out_{len(_SENT_MESSAGES) + 1}", "status": "sent", "at": datetime.now(timezone.utc).isoformat()}
+    record = {"message_id": f"out_{len(_SENT_MESSAGES) + 1}", "status": "sent", "at": datetime.now(UTC).isoformat()}
     _SENT_MESSAGES[key] = record
     return record
 

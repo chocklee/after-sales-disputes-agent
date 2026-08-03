@@ -74,9 +74,11 @@ def analyze_shipment(
     delivered_at = delivered_event.occurred_at if delivered_event else None
     proof = DeliveryProof()
     if delivered_event and delivered_event.proof:
+        sig_raw = delivered_event.proof.get("signature")
+        addr_raw = delivered_event.proof.get("address")
         proof = DeliveryProof(
-            signature=delivered_event.proof.get("signature") if isinstance(delivered_event.proof.get("signature"), str) else None,
-            address=delivered_event.proof.get("address") if isinstance(delivered_event.proof.get("address"), str) else None,
+            signature=sig_raw if isinstance(sig_raw, str) else None,
+            address=addr_raw if isinstance(addr_raw, str) else None,
             photo=bool(delivered_event.proof.get("photo")),
         )
 
@@ -115,7 +117,7 @@ def analyze_shipment(
         )
 
     time_in_transit = None
-    if delivered and sorted_events and sorted_events[0].event_type == "picked_up":
+    if delivered and delivered_at is not None and sorted_events and sorted_events[0].event_type == "picked_up":
         time_in_transit = (delivered_at - sorted_events[0].occurred_at).days
 
     return LogisticsAnalysis(

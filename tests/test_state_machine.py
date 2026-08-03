@@ -1,7 +1,6 @@
 """状态机测试：合法迁移、非法迁移、Case 生命周期。"""
 
 import pytest
-
 from asda_core.enums import CaseStatus
 from asda_core.models import Case
 from asda_core.state_machine import IllegalTransitionError, can_transition, transition

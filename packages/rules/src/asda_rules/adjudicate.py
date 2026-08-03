@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from asda_core.enums import IssueType, Liability
 from asda_core.models import PolicyCitation, Verdict
+
 from asda_rules.logistics import LogisticsAnalysis
 
 

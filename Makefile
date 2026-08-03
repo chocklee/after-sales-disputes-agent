@@ -8,7 +8,7 @@ VENV := .venv/bin
 ## 安装依赖（venv + 全部包 editable 安装 + 开发工具）
 install:
 	python3 -m venv .venv
-	$(VENV)/pip install -e packages/core -e packages/rules -e packages/risk -e packages/connectors -e packages/llm fastapi uvicorn pytest
+	$(VENV)/pip install -e packages/core -e packages/rules -e packages/risk -e packages/connectors -e packages/llm -e packages/pipeline fastapi uvicorn pytest ruff mypy
 
 ## 启动本地基础设施（Postgres/Redis/Mailpit）
 infra:
@@ -36,5 +36,5 @@ env:
 
 ## Lint + 类型检查
 lint:
-	$(VENV)/python -m ruff check packages tests scripts infra/mock 2>/dev/null || $(VENV)/ruff check packages tests scripts infra/mock
-	$(VENV)/python -m mypy packages 2>/dev/null || true
+	$(VENV)/ruff check packages tests scripts infra/mock
+	$(VENV)/mypy packages --ignore-missing-imports
