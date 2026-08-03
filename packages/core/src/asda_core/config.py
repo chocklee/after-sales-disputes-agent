@@ -1,4 +1,8 @@
-"""全局配置（IMPLEMENTATION.md §12）：环境变量前缀 ASDA_，可被 .env 覆盖。"""
+"""全局配置（IMPLEMENTATION.md §12）：环境变量前缀 ASDA_，可被 .env 覆盖。
+
+优先级：显式传参 > 环境变量 > .env 文件 > 默认值。
+.env 用项目根绝对路径（不依赖当前工作目录——从 IDE/脚本/cron 任意 CWD 运行都能读到）。
+"""
 
 from __future__ import annotations
 
@@ -16,9 +20,16 @@ DEFAULT_RISK_WEIGHTS = {
     "sentiment": 0.10,
 }
 
+# 项目根目录（packages/core/src/asda_core/config.py → 上溯 4 级）
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="ASDA_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="ASDA_",
+        env_file=PROJECT_ROOT / ".env",
+        extra="ignore",
+    )
 
     # --- LLM（真实 API，用户提供 key） ---
     llm_provider: str = "langchain"  # langchain（默认，统一客户端）| openai（兼容直连）| 其他

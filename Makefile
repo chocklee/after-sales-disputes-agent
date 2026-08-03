@@ -38,6 +38,10 @@ env:
 migrate:
 	$(VENV)/python scripts/migrate.py
 
+## 查看当前生效配置（密钥打码）
+env-check:
+	$(VENV)/python scripts/env_check.py
+
 ## Lint + 类型检查
 lint:
 	$(VENV)/ruff check packages tests scripts infra/mock
