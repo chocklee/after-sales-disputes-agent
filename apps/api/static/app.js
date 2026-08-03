@@ -169,9 +169,13 @@ function renderEvidenceList(evidence) {
           ${basis ? `<div class="muted">${basis}</div>` : ""}`, raw);
       }
 
-      case "policy_citation":
+      case "policy_citation": {
+        // 政策引用：ID + 相关性 + 原文（折叠展示全文）
+        const full = p.content ? `<details class="ev-raw"><summary>政策原文（${p.content.length} 字）</summary>
+          <div class="cit-full">${esc(p.content)}</div></details>` : "";
         return evSection(`${head}<div class="ev-line"><span class="ev-title">${esc(p.policy_id || "—")}</span>
-          <span class="muted">${esc(p.relevance || "")}</span></div>`, raw);
+          <span class="muted">${esc(p.relevance || "")}</span></div>${full}`, raw);
+      }
 
       default: {
         // 未知类型降级：按 key: value 平铺（不再裸 JSON）
@@ -315,7 +319,13 @@ function renderDetail(c) {
       <div class="kv-row"><div class="k">判定来源</div><div class="v">${v.source === "rule" ? "规则引擎" : v.source === "llm" ? "LLM 裁决" : esc(v.source || "—")}</div></div>
       <div class="kv-row"><div class="k">建议动作</div><div class="v">${esc(ACTION_LABEL[v.suggested_action] || v.suggested_action || "—")}</div></div>
       <div class="kv-row"><div class="k">置信度</div><div class="v">${v.confidence != null ? v.confidence : "—"}</div></div>
-      <div class="kv-row"><div class="k">政策引用</div><div class="v">${(v.policy_citations || []).map((p) => esc(p.policy_id)).join(", ") || "无"}</div></div>
+      <div class="kv-row"><div class="k">政策引用</div>
+        <div class="v">${(v.policy_citations || []).map((p) =>
+          `<div class="cit"><div><span class="ev-title">${esc(p.policy_id)}</span>
+            ${p.relevance ? `<span class="muted"> · ${esc(p.relevance)}</span>` : ""}</div>
+            ${p.content ? `<div class="cit-preview">${esc(p.content).slice(0, 160)}${p.content.length > 160 ? "…" : ""}</div>` : ""}
+          </div>`
+        ).join("") || "无"}</div></div>
       <div class="kv-row"><div class="k">理由(中)</div><div class="v">${esc(v.reason_zh || "—")}</div></div>
       <div class="kv-row"><div class="k">理由(EN)</div><div class="v">${esc(v.reason_en || "—")}</div></div>
     </div>

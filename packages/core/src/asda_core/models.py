@@ -18,6 +18,7 @@ class PolicyCitation(BaseModel):
     policy_id: str
     chunk_id: str | None = None
     relevance: str = ""
+    content: str = ""  # 条款原文（裁决时从政策库补齐，前端直接展示）
 
 
 class Verdict(BaseModel):

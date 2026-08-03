@@ -78,3 +78,13 @@ class PolicyRetriever:
         ]
         # 阈值过滤：命中不足返回空，上游转人工（不硬凑条款）
         return [r for r in results if r["score"] >= self.threshold]
+
+    async def get_by_policy_id(self, policy_id: str) -> str | None:
+        """按政策 ID 取当前版本原文（规则引擎引用的条款不在检索结果里，需要直接查库）。"""
+        async with self._sf() as session:
+            row = (
+                await session.execute(
+                    select(PolicyDocumentORM.content).where(PolicyDocumentORM.policy_id == policy_id)
+                )
+            ).first()
+            return row[0] if row else None

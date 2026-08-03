@@ -17,7 +17,7 @@ logger = logging.getLogger("asda.rag.embed")
 
 
 class EmbeddingClient:
-    EMBED_DIM = 1536  # text-embedding-3-small 维度（hash 侧固定 1536）
+    EMBED_DIM = 1024  # 本地环境 bge-m3 维度（hash 降级侧固定；换 embedding 模型需同步 DB vector 维度）
 
     def __init__(self, settings: Settings) -> None:
         self._model = settings.llm_embedding_model

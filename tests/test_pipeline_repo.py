@@ -64,6 +64,10 @@ def clean_tables(engine, loop):
 
     async def _clean() -> None:
         async with engine.begin() as conn:
+            # 依赖顺序清理：actions/human_reviews 引用 cases，evidence 属于 cases
+            await conn.execute(text("DELETE FROM actions"))
+            await conn.execute(text("DELETE FROM human_reviews"))
+            await conn.execute(text("DELETE FROM audit_logs"))
             await conn.execute(text("DELETE FROM evidence"))
             await conn.execute(text("DELETE FROM cases"))
 

@@ -259,11 +259,12 @@ class Pipeline:
             fba_return_reason_code=state["event"].get("return_reason_code"),
         )
         verdict = adjudicate_by_rules(inp)
+        # 政策引用原文缓存：LLM 路径填检索 chunks，规则路径按 policy_id 查库（if 块外共用）
+        policy_chunks: list[dict[str, str]] = []
 
         if verdict is None:  # 规则未命中 → LLM 裁决器（无政策引用 → needs_human）
             order = bundle.order or {}
             # RAG 政策检索：按站点/类目检索当前生效条款（无检索器时传空 → 模型无引用即转人工）
-            policy_chunks: list[dict[str, str]] = []
             if self.rag is not None:
                 items = order.get("items") or []
                 category = items[0].get("category") if items else None
@@ -310,8 +311,15 @@ class Pipeline:
         case.verdict = verdict
         case.issue_type = verdict.issue_type
         case.liability = verdict.liability
+        # 政策引用补原文：LLM 路径直接用检索 chunks；规则路径按 policy_id 查库（展示/审计用）
+        chunks_by_id = {c.get("policy_id"): c.get("content", "") for c in policy_chunks} if policy_chunks else {}
         for cit in verdict.policy_citations:
-            case.add_evidence(EvidenceType.POLICY_CITATION, {"policy_id": cit.policy_id, "relevance": cit.relevance})
+            content = chunks_by_id.get(cit.policy_id) or ""
+            if not content and self.rag is not None:
+                content = (await self.rag.get_by_policy_id(cit.policy_id)) or ""
+            cit.content = content
+            case.add_evidence(EvidenceType.POLICY_CITATION,
+                              {"policy_id": cit.policy_id, "relevance": cit.relevance, "content": content})
         citations = [c.policy_id for c in verdict.policy_citations]
         logger.info(
             "verdict " + kv(case_id=case.id, source=verdict.source, issue=verdict.issue_type.value,

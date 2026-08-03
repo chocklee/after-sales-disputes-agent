@@ -243,3 +243,36 @@ def test_a2z_claim_channel_flows():
     # 已签收+证明+买家称未收到（文本含 NOT_RECEIVED → 正则命中 lost 信号）→ R1 争议
     assert state["verdict"].liability.value == "buyer"
     assert state["case"].status == CaseStatus.AWAITING_HUMAN
+
+
+def test_policy_citation_includes_full_text():
+    """政策引用带原文：规则命中（R1）→ 按 policy_id 查库补 content，进证据链。"""
+
+    class FakeRag:
+        def __init__(self):
+            self.get_calls = []
+
+        async def retrieve(self, *args, **kwargs):
+            return []
+
+        async def get_by_policy_id(self, policy_id: str) -> str | None:
+            self.get_calls.append(policy_id)
+            return {
+                "amz-us-a2z-3.2": "If the carrier shows delivered with signature, claims of non-receipt require investigation.",
+            }.get(policy_id)
+
+    ports = FakePorts()
+    rag = FakeRag()
+    pipeline = Pipeline(ports=ports, llm=FakeLLM(), settings=get_settings(), rag=rag)
+    state = asyncio.run(pipeline.run(make_event(
+        text="Tracking says delivered but I never received the package.",
+        order_hint="113-5566778-9012345",
+    )))
+    # R1 命中 → 引用 amz-us-a2z-3.2，且通过 get_by_policy_id 补了原文
+    assert state["verdict"].source == "rule"
+    assert state["verdict"].policy_citations[0].policy_id == "amz-us-a2z-3.2"
+    assert rag.get_calls == ["amz-us-a2z-3.2"]
+    assert state["verdict"].policy_citations[0].content.startswith("If the carrier shows delivered")
+    # 证据链 payload 也带原文
+    cit = next(e for e in state["case"].evidence if e.evidence_type == EvidenceType.POLICY_CITATION)
+    assert cit.payload["content"].startswith("If the carrier shows delivered")
