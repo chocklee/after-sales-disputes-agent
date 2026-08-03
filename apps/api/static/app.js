@@ -11,6 +11,16 @@ const CHANNEL_LABEL = {
   buyer_message: "站内信", email: "邮件", return_request: "退货申请", a2z_claim: "A2Z 索赔",
 };
 const ACTION_LABEL = { refund: "退款", replacement: "补发", reject: "拒绝", investigate: "调查", escalate: "转人工" };
+const ISSUE_LABEL = {
+  lost: "丢件", damaged: "破损", quality: "质量", not_as_described: "与描述不符",
+  wrong_item: "发错货", other: "其他",
+};
+const LIABILITY_LABEL = {
+  buyer: "买家", seller: "卖家", carrier: "物流", undetermined: "无法判定",
+};
+const GATE_LABEL = {
+  G1: "金额超限", G2: "买家风险", G3: "证据不足", G4: "依据/置信不足", G5: "SKU 清单",
+};
 
 /* ---------- 证据链可读渲染 ---------- */
 const EVIDENCE_LABEL = {
@@ -143,7 +153,7 @@ function renderEvidenceList(evidence) {
         if (p.tool === "rag.retrieve") {
           basis = `检索到 ${p.hits ?? 0} 条政策：${esc((p.policy_ids || []).join(", ") || "无")}`;
         } else if (p.tool === "adjudicate") {
-          basis = `判定 ${esc(p.issue || "—")} / ${esc(p.liability || "—")} · ${esc(p.action || "—")} · 置信度 ${p.confidence ?? "—"}`
+          basis = `判定 ${esc(ISSUE_LABEL[p.issue] || p.issue || "—")} / ${esc(LIABILITY_LABEL[p.liability] || p.liability || "—")} · ${esc(ACTION_LABEL[p.action] || p.action || "—")} · 置信度 ${p.confidence ?? "—"}`
             + (p.citations?.length ? ` · 引用 ${esc(p.citations.join(", "))}` : "")
             + (p.policy_chunks != null ? ` · 依据 ${p.policy_chunks} 条政策` : "");
         } else if (p.tool === "analyze_signals") {
@@ -215,7 +225,7 @@ function renderList(cases) {
   el.innerHTML = cases.map((c) => {
     const verdict = c.verdict || {};
     const verdictLine = c.issue_type
-      ? `<div class="verdict-line">${c.issue_type} / ${c.liability || "—"} · ${ACTION_LABEL[verdict.suggested_action] || verdict.suggested_action || "—"}${verdict.confidence != null ? ` (${(verdict.confidence * 100).toFixed(0)}%)` : ""}</div>`
+      ? `<div class="verdict-line">${ISSUE_LABEL[c.issue_type] || c.issue_type} / ${LIABILITY_LABEL[c.liability] || c.liability || "—"} · ${ACTION_LABEL[verdict.suggested_action] || verdict.suggested_action || "—"}${verdict.confidence != null ? ` (${(verdict.confidence * 100).toFixed(0)}%)` : ""}</div>`
       : "";
     return `<div class="case-item ${c.id === currentCaseId ? "active" : ""}" data-id="${c.id}">
       <div class="row1">
@@ -293,8 +303,8 @@ function renderDetail(c) {
 
     <div class="grid">
       <div class="kv"><div class="k">订单号</div><div class="v">${esc(c.order_number || "—")}</div></div>
-      <div class="kv"><div class="k">问题类型</div><div class="v">${esc(c.issue_type || "—")}</div></div>
-      <div class="kv"><div class="k">责任归属</div><div class="v">${esc(c.liability || "—")}</div></div>
+      <div class="kv"><div class="k">问题类型</div><div class="v">${esc(ISSUE_LABEL[c.issue_type] || c.issue_type || "—")}</div></div>
+      <div class="kv"><div class="k">责任归属</div><div class="v">${esc(LIABILITY_LABEL[c.liability] || c.liability || "—")}</div></div>
       <div class="kv"><div class="k">风险评分</div><div class="v">${c.risk_score != null ? c.risk_score : "—"}</div></div>
       <div class="kv"><div class="k">创建时间</div><div class="v">${esc(c.created_at || "—")}</div></div>
       <div class="kv"><div class="k">关闭时间</div><div class="v">${esc(c.closed_at || "—")}</div></div>
@@ -302,21 +312,22 @@ function renderDetail(c) {
 
     <div class="section">
       <h2>Agent 判定</h2>
-      <div class="kv-row"><div class="k">判定来源</div><div class="v">${esc(v.source || "—")}${v.source === "rule" ? "（规则引擎）" : "（LLM 裁决）"}</div></div>
+      <div class="kv-row"><div class="k">判定来源</div><div class="v">${v.source === "rule" ? "规则引擎" : v.source === "llm" ? "LLM 裁决" : esc(v.source || "—")}</div></div>
       <div class="kv-row"><div class="k">建议动作</div><div class="v">${esc(ACTION_LABEL[v.suggested_action] || v.suggested_action || "—")}</div></div>
       <div class="kv-row"><div class="k">置信度</div><div class="v">${v.confidence != null ? v.confidence : "—"}</div></div>
       <div class="kv-row"><div class="k">政策引用</div><div class="v">${(v.policy_citations || []).map((p) => esc(p.policy_id)).join(", ") || "无"}</div></div>
+      <div class="kv-row"><div class="k">理由(中)</div><div class="v">${esc(v.reason_zh || "—")}</div></div>
       <div class="kv-row"><div class="k">理由(EN)</div><div class="v">${esc(v.reason_en || "—")}</div></div>
     </div>
 
     <div class="section">
       <h2>交接包（转人工上下文）</h2>
       <div class="kv-row"><div class="k">摘要</div><div class="v">${esc(h.summary_zh || "—")}</div></div>
-      <div class="kv-row"><div class="k">建议动作</div><div class="v">${esc(h.suggested_action || "—")}</div></div>
+      <div class="kv-row"><div class="k">建议动作</div><div class="v">${esc(ACTION_LABEL[h.suggested_action] || h.suggested_action || "—")}</div></div>
       <div class="kv-row"><div class="k">建议金额</div><div class="v">${h.suggested_amount != null ? h.suggested_amount : "—"}</div></div>
       <div class="kv-row"><div class="k">补发 SKU</div><div class="v">${esc(h.suggested_sku || "—")}</div></div>
       <div class="kv-row"><div class="k">风险标记</div>
-        <div class="v"><div class="handoff-flags">${(h.risk_flags || []).map((f) => badge("red", f)).join("") || "—"}</div></div>
+        <div class="v"><div class="handoff-flags">${(h.risk_flags || []).map((f) => badge("red", `${f} · ${GATE_LABEL[f] || ""}`)).join("") || "—"}</div></div>
       </div>
       ${h.error ? `<div class="kv-row"><div class="k">错误</div><div class="v">${esc(h.error)}</div></div>` : ""}
     </div>
