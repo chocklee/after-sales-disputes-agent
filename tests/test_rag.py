@@ -148,3 +148,29 @@ def test_retrieve_excludes_expired_policy(loop, session_factory, engine):
     run(loop, add_expired())
     hits = run(loop, retriever.retrieve("Old expired policy about returns.", marketplace="amazon_us"))
     assert all(h["policy_id"] != "amz-us-expired-1" for h in hits)
+
+
+def test_embedding_client_uses_langchain_with_key():
+    """有 key → LangChain OpenAIEmbeddings 初始化（不触网）；无 key → hash 降级。"""
+    from asda_rag.embed import EmbeddingClient as EC
+
+    with_key = EC(Settings(_env_file=None, llm_api_key="sk-test", llm_base_url="https://api.deepseek.com"))
+    assert with_key._embeddings is not None
+    assert with_key._embeddings.model == "text-embedding-3-small"
+
+    no_key = EC(Settings(_env_file=None, llm_api_key=""))
+    assert no_key._embeddings is None
+    vec = asyncio.run(no_key.embed(["hello"]))  # 纯本地降级，独立事件循环即可
+    assert len(vec[0]) == EC.EMBED_DIM
+
+
+def test_hash_embed_deterministic_and_normalized():
+    from asda_rag.embed import EmbeddingClient as EC
+
+    a = EC._hash_embed("same text")
+    b = EC._hash_embed("same text")
+    c = EC._hash_embed("other text")
+    assert a == b  # 确定性
+    assert a != c
+    norm = sum(x * x for x in a) ** 0.5
+    assert abs(norm - 1.0) < 0.01  # 近似归一化（余弦相似度可比）
