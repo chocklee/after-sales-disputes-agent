@@ -22,7 +22,9 @@ class Settings(BaseSettings):
     # --- LLM（真实 API，用户提供 key） ---
     llm_provider: str = "openai"  # openai | anthropic | 其他（SDK 接入点）
     llm_api_key: str = ""
-    llm_model: str = "gpt-4o"  # 多模态模型（图片分析 + 裁决）
+    llm_model: str = "gpt-4o"  # 主模型（裁决/翻译/抽取）
+    llm_base_url: str | None = None  # OpenAI 兼容端点：DeepSeek/Qwen/GLM/Kimi/OpenRouter/本地 vLLM 等
+    llm_vision_model: str | None = None  # 图片分析专用视觉模型（如主模型无视觉，如 DeepSeek）；空则用主模型
 
     # --- Mock 环境 ---
     mock_base_url: str = "http://localhost:8100"
