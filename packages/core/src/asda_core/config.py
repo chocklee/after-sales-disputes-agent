@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -25,6 +26,7 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o"  # 主模型（裁决/翻译/抽取）
     llm_base_url: str | None = None  # OpenAI 兼容端点：DeepSeek/Qwen/GLM/Kimi/OpenRouter/本地 vLLM 等
     llm_vision_model: str | None = None  # 图片分析专用视觉模型（如主模型无视觉，如 DeepSeek）；空则用主模型
+    prompts_dir: Path = Path("data/prompts")  # system prompt 模板目录（adjudicate/image_analysis/extract_order/translate.md）
 
     # --- Mock 环境 ---
     mock_base_url: str = "http://localhost:8100"

@@ -1,10 +1,13 @@
-"""真实 LLM 客户端（多模态，OpenAI 兼容协议）。
+"""真实 LLM 客户端（OpenAI 兼容直连，可选实现）。
 
 四个调用点（IMPLEMENTATION.md §8）：
 - adjudicate:   裁决器（规则引擎未命中时），JSON Schema 强约束，temperature=0
 - analyze_image: 图片破损分析（多模态）
 - translate:     入站消息翻译（sha256 缓存防重复调用）
 - extract_order: 实体抽取兜底层（正则未命中时）
+
+System prompt 全部来自 PromptStore（ASDA_PROMPTS_DIR，默认 data/prompts/），
+不在代码中硬编码——改 prompt 只改 .md 文件，随评估集回归。
 
 供应商支持：
 - OpenAI 官方（默认，ASDA_LLM_MODEL=gpt-4o 等）
@@ -24,6 +27,7 @@ import base64
 import hashlib
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 from asda_core.config import Settings
@@ -31,40 +35,16 @@ from asda_core.enums import IssueType, Liability
 from asda_core.models import PolicyCitation, Verdict
 from openai import AsyncOpenAI
 
+from asda_llm.errors import LLMError, LLMOutputError
+from asda_llm.prompts import PromptStore
+
 _MARKDOWN_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
-
-
-class LLMError(RuntimeError):
-    """LLM 调用/解析失败。上游策略：裁决失败 → 转人工。"""
-
-
-class LLMOutputError(LLMError):
-    """LLM 返回不符合 schema。"""
-
-
-ADJUDICATE_SYSTEM_PROMPT = """你是亚马逊多站点资深售后合规专员。只依据提供的证据与政策条款判定，禁止臆测、禁止编造政策。
-规则：
-1. 每个判定必须引用至少一条政策条款(policy_id)；无法引用时 confidence=0 且 needs_human=true
-2. 只区分 buyer/seller/carrier/undetermined 四种责任
-3. 买家威胁差评、要求额外补偿时 needs_human=true
-4. 输出必须是合法 JSON，字段：issue_type(lost|damaged|quality|not_as_described|wrong_item|other),
-   liability(buyer|seller|carrier|undetermined), confidence(0~1),
-   policy_citations([{policy_id, relevance}]), suggested_action(replacement|refund|reject|investigate|escalate),
-   needs_human(bool), reason_en, reason_zh"""
-
-IMAGE_ANALYSIS_PROMPT = """你是运输损坏鉴定员。判断图片中商品/外包装是否存在运输破损。
-输出 JSON：has_damage(bool), damage_type(cracked_case|broken_part|liquid_leak|dent|none_visible),
-damage_severity(minor|moderate|severe), package_damage_visible(bool), confidence(0~1), summary_en(str)。
-无法判断时 confidence 必须 < 0.5。"""
-
-EXTRACT_ORDER_PROMPT = """从买家消息中抽取亚马逊订单号（格式 123-1234567-1234567）。只输出 JSON：
-{"order_numbers": [string], "confidence": 0~1}。找不到输出空数组。"""
 
 
 class LLMClient:
     """真实 LLM 客户端（OpenAI 兼容协议）。构造需要 Settings（ASDA_LLM_API_KEY）。"""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, prompts: PromptStore | None = None) -> None:
         if not settings.llm_api_key:
             raise LLMError("ASDA_LLM_API_KEY 未配置：LLM 需要真实 API key（可在 .env 设置）")
         self._client = AsyncOpenAI(
@@ -73,6 +53,7 @@ class LLMClient:
         )
         self._model = settings.llm_model
         self._vision_model = settings.llm_vision_model or settings.llm_model
+        self._prompts = prompts or PromptStore(Path(settings.prompts_dir))
 
     # ---------- 裁决 ----------
 
@@ -96,7 +77,7 @@ class LLMClient:
             "政策条款": policy_chunks,
             "自动退款上限": auto_refund_limit,
         }
-        raw = await self._chat(ADJUDICATE_SYSTEM_PROMPT, json.dumps(user, ensure_ascii=False))
+        raw = await self._chat(self._prompts.get("adjudicate"), json.dumps(user, ensure_ascii=False))
         data = self._parse_json(raw)
         try:
             return Verdict(
@@ -123,7 +104,7 @@ class LLMClient:
         b64 = base64.b64encode(image_bytes).decode()
         raw = await self._complete(
             [
-                {"role": "system", "content": IMAGE_ANALYSIS_PROMPT},
+                {"role": "system", "content": self._prompts.get("image_analysis")},
                 {
                     "role": "user",
                     "content": [
@@ -146,7 +127,7 @@ class LLMClient:
             return text
         raw = await self._complete(
             [
-                {"role": "system", "content": f"你是电商客服翻译。把买家消息翻译成{target_lang}，只输出译文本身，不要解释。"},
+                {"role": "system", "content": self._prompts.render("translate", target_lang=target_lang)},
                 {"role": "user", "content": text},
             ],
             temperature=0.2,
@@ -158,7 +139,7 @@ class LLMClient:
     async def extract_order(self, text: str) -> dict[str, Any]:
         raw = await self._complete(
             [
-                {"role": "system", "content": EXTRACT_ORDER_PROMPT},
+                {"role": "system", "content": self._prompts.get("extract_order")},
                 {"role": "user", "content": text},
             ],
             temperature=0,
