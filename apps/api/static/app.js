@@ -39,7 +39,14 @@ function renderList(cases) {
   $("#list-count").textContent = String(cases.length);
   const el = $("#case-list");
   if (cases.length === 0) {
-    el.innerHTML = `<div class="muted" style="padding:12px">没有符合条件的案件</div>`;
+    el.innerHTML = `<div style="padding:16px">
+      <div style="font-weight:600;margin-bottom:6px">暂无案件</div>
+      <div class="muted" style="font-size:12px;line-height:1.7">
+        1. 确认 API 在 :8000 运行（make api）<br>
+        2. 生成演示数据：make demo<br>
+        3. 或调整筛选条件
+      </div>
+    </div>`;
     return;
   }
   el.innerHTML = cases.map((c) => {
