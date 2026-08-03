@@ -1,0 +1,16 @@
+[project]
+name = "asda-connectors"
+version = "0.1.0"
+description = "渠道接入层：Connector 协议 + Mock 实现（无账号开发用）"
+requires-python = ">=3.11"
+dependencies = [
+    "asda-core>=0.1.0",
+    "httpx>=0.27",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

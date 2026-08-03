@@ -1,0 +1,93 @@
+"""Mock Connector：对接 infra/mock/mock_server.py，接口形状与真实 SP-API 对齐。
+
+真实环境切换：用实现同一 Connector 协议的 SP-API connector 替换，下游零改动。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+from asda_core.config import Settings
+
+
+class MockSpApiConnector:
+    """轮询订单/站内信/A-to-Z 索赔 + 执行退款/补发/发信（全部走 mock_server）。"""
+
+    def __init__(self, base_url: str | None = None, store_id: str = "us-main") -> None:
+        self.base_url = (base_url or Settings().mock_base_url).rstrip("/")
+        self.store_id = store_id
+
+    # ---------- 轮询（入站） ----------
+
+    async def poll_orders(self, updated_after: str | None = None) -> list[dict[str, Any]]:
+        params = {"updated_after": updated_after} if updated_after else None
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(f"{self.base_url}/orders", params=params, timeout=10)
+            resp.raise_for_status()
+        return self._normalize_orders(resp.json().get("orders", []))
+
+    async def poll_messages(self, updated_after: str | None = None) -> list[dict[str, Any]]:
+        params = {"updated_after": updated_after} if updated_after else None
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(f"{self.base_url}/messages", params=params, timeout=10)
+            resp.raise_for_status()
+        return resp.json().get("messages", [])
+
+    async def poll_claims(self) -> list[dict[str, Any]]:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(f"{self.base_url}/claims", timeout=10)
+            resp.raise_for_status()
+        return resp.json().get("claims", [])
+
+    # ---------- 执行（出站动作） ----------
+
+    async def refund(self, order_id: str, amount: float) -> dict[str, Any]:
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(f"{self.base_url}/refunds", json={"order_id": order_id, "amount": amount}, timeout=10)
+            resp.raise_for_status()
+        return resp.json()
+
+    async def replacement(self, order_id: str, sku: str, quantity: int = 1) -> dict[str, Any]:
+        """无库存时 mock 返回 422 → 调用方捕获后转人工建议退款。"""
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(
+                f"{self.base_url}/replacement",
+                json={"order_id": order_id, "sku": sku, "quantity": quantity},
+                timeout=10,
+            )
+            resp.raise_for_status()
+        return resp.json()
+
+    async def send_message(self, order_id: str, body: str) -> dict[str, Any]:
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(f"{self.base_url}/messaging", json={"order_id": order_id, "body": body}, timeout=10)
+            resp.raise_for_status()
+        return resp.json()
+
+    # ---------- 归一化 ----------
+
+    @staticmethod
+    def _normalize_orders(orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """把 mock/SP-API 订单响应归一化为订单快照（判定用快照，防后续变更污染）。"""
+        normalized = []
+        for o in orders:
+            normalized.append(
+                {
+                    "order_number": o["order_number"],
+                    "marketplace": o.get("marketplace", "amazon_us"),
+                    "fulfillment_channel": o.get("fulfillment_channel", "FBM"),
+                    "purchased_at": o.get("purchased_at"),
+                    "amount_total": o.get("amount_total"),
+                    "currency": o.get("currency", "USD"),
+                    "customer_id": o.get("customer_id"),
+                    "items": o.get("items", []),
+                    "status": o.get("status"),
+                }
+            )
+        return normalized
+
+    async def ack(self, event_id: str) -> None:
+        """mock：游标推进由 poll 的 updated_after 天然实现，无额外 ack。"""
+        return None

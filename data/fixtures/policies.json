@@ -1,0 +1,62 @@
+[
+  {
+    "policy_id": "amz-us-return-5.1",
+    "marketplace": "amazon_us",
+    "doc_type": "return_policy",
+    "category": null,
+    "version": 3,
+    "effective_from": "2025-01-01",
+    "effective_to": null,
+    "content": "Items that arrive damaged, defective, or materially different from the listing may be returned for a full refund or replacement within 30 days of delivery. Seller is responsible for return shipping when the item is damaged or defective."
+  },
+  {
+    "policy_id": "amz-us-return-4.2",
+    "marketplace": "amazon_us",
+    "doc_type": "return_policy",
+    "category": null,
+    "version": 3,
+    "effective_from": "2025-01-01",
+    "effective_to": null,
+    "content": "Buyers who change their mind (no longer wanted, ordered by mistake, found better price) may return items within the return window, but are responsible for return shipping costs unless the item is defective."
+  },
+  {
+    "policy_id": "amz-us-a2z-3.2",
+    "marketplace": "amazon_us",
+    "doc_type": "a2z_policy",
+    "category": null,
+    "version": 2,
+    "effective_from": "2025-01-01",
+    "effective_to": null,
+    "content": "For item-not-received claims, valid proof of delivery (tracking number with delivery confirmation matching the buyer's address) is sufficient evidence for the seller to win the claim. Sellers must respond to A-to-z Guarantee claims within the response window or the claim is automatically decided in the buyer's favor."
+  },
+  {
+    "policy_id": "amz-us-a2z-3.4",
+    "marketplace": "amazon_us",
+    "doc_type": "a2z_policy",
+    "category": null,
+    "version": 2,
+    "effective_from": "2025-01-01",
+    "effective_to": null,
+    "content": "Claims for item-not-as-described or damaged items require evidence such as photos showing the condition of the item and packaging at the time of receipt. Late damage reports (more than 3 days after delivery) require additional scrutiny and evidence."
+  },
+  {
+    "policy_id": "amz-us-cat-electronics-2.1",
+    "marketplace": "amazon_us",
+    "doc_type": "category_rule",
+    "category": "electronics",
+    "version": 1,
+    "effective_from": "2025-01-01",
+    "effective_to": null,
+    "content": "Electronic items valued above $150 that are reported damaged must be escalated for manual review before any automatic refund or replacement is issued."
+  },
+  {
+    "policy_id": "amz-de-return-5.1",
+    "marketplace": "amazon_de",
+    "doc_type": "return_policy",
+    "category": null,
+    "version": 1,
+    "effective_from": "2025-01-01",
+    "effective_to": null,
+    "content": "Gemäß EU-Verbraucherrecht haben Käufer ein 14-tägiges Widerrufsrecht. Für beschädigte oder defekte Artikel ist der Verkäufer verpflichtet, Ersatz oder Erstattung zu leisten."
+  }
+]

@@ -1,0 +1,15 @@
+[project]
+name = "asda-rules"
+version = "0.1.0"
+description = "确定性规则引擎：物流异常分析 + 判定决策表（规则优先，LLM 兜底）"
+requires-python = ">=3.11"
+dependencies = [
+    "asda-core>=0.1.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

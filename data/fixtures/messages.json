@@ -1,0 +1,117 @@
+[
+  {
+    "message_id": "msg_1001",
+    "channel": "buyer_message",
+    "order_hint": "113-1234567-8901234",
+    "customer_id": "A3BUYER0001",
+    "sent_at": "2025-06-07T09:15:00Z",
+    "text": "Hi, I received the phone case yesterday and it arrived broken - there is a crack on the top corner. See photo attached. Can you send me a replacement?",
+    "attachments": [
+      { "type": "image", "uri": "s3://mock-bucket/images/cracked_case_01.jpg", "sha256": "mock_sha_cracked_01", "quality_hint": "clear, well-lit" }
+    ],
+    "lang": "en"
+  },
+  {
+    "message_id": "msg_1002",
+    "channel": "buyer_message",
+    "order_hint": "113-2233445-6789012",
+    "customer_id": "A3BUYER0002",
+    "sent_at": "2025-06-06T18:40:00Z",
+    "text": "The earbuds I got are damaged, right bud makes crackling noise. I want a refund please. Order 113-2233445-6789012",
+    "attachments": [
+      { "type": "image", "uri": "s3://mock-bucket/images/earbuds_damaged.jpg", "sha256": "mock_sha_earbuds_01", "quality_hint": "dark, low contrast" }
+    ],
+    "lang": "en"
+  },
+  {
+    "message_id": "msg_1003",
+    "channel": "buyer_message",
+    "order_hint": "113-3344556-7890123",
+    "customer_id": "A3BUYER0003",
+    "sent_at": "2025-06-08T08:00:00Z",
+    "text": "This keyboard was already broken when it arrived. I want a full refund of $189 or I will leave a 1-star review and file an A-to-Z claim.",
+    "attachments": [
+      { "type": "image", "uri": "s3://mock-bucket/images/blurry_keyboard.jpg", "sha256": "mock_sha_blurry_01", "quality_hint": "blurry, poor angle" }
+    ],
+    "lang": "en",
+    "flags": ["threatens_review", "high_amount"]
+  },
+  {
+    "message_id": "msg_1004",
+    "channel": "buyer_message",
+    "order_hint": "113-4455667-8901234",
+    "customer_id": "A3BUYER0004",
+    "sent_at": "2025-06-09T10:20:00Z",
+    "text": "Ich habe meine Bestellung 113-4455667-8901234 immer noch nicht erhalten. Wo ist das Paket? Seit zwei Wochen keine Aktualisierung. Bitte erstatten oder neu senden.",
+    "attachments": [],
+    "lang": "de"
+  },
+  {
+    "message_id": "msg_1005",
+    "channel": "buyer_message",
+    "order_hint": "113-5566778-9012345",
+    "customer_id": "A3BUYER0005",
+    "sent_at": "2025-06-07T13:00:00Z",
+    "text": "Tracking says delivered on June 1 but I never received the package. My neighbor checked, nothing at my door. This is unacceptable.",
+    "attachments": [],
+    "lang": "en"
+  },
+  {
+    "message_id": "msg_1006",
+    "channel": "buyer_message",
+    "order_hint": "113-6677889-0123456",
+    "customer_id": "A3BUYER0006",
+    "sent_at": "2025-06-08T09:00:00Z",
+    "text": "I did not order this. Please refund. Actually I typed my address wrong, sorry. Can you reship to the correct address or refund me?",
+    "attachments": [],
+    "lang": "en"
+  },
+  {
+    "message_id": "msg_1007",
+    "channel": "buyer_message",
+    "order_hint": "113-7788990-1234567",
+    "customer_id": "A3BUYER0007",
+    "sent_at": "2025-06-09T11:30:00Z",
+    "text": "The lamp is defective. Refund me immediately or I will escalate to Amazon and report you. I have been a customer for years and this is the third issue. You owe me compensation for the inconvenience too.",
+    "attachments": [
+      { "type": "image", "uri": "s3://mock-bucket/images/lamp_issue.jpg", "sha256": "mock_sha_lamp_01", "quality_hint": "unclear what is shown" }
+    ],
+    "lang": "en",
+    "flags": ["threatens_review", "demands_extra_compensation", "buyer_history: a2z_count_90d=3, refund_rate_90d=0.35"]
+  },
+  {
+    "message_id": "msg_1008",
+    "channel": "email",
+    "order_hint": null,
+    "customer_id": null,
+    "sent_at": "2025-06-09T15:45:00Z",
+    "text": "> On Jun 5, 2025 at 10:00 AM, Support <support@example.com> wrote:\n> Dear customer, thank you for contacting us...\n\nI am replying to your email about my order. It is still not working. Please help. my order number is 113-9988776-5432109 (or was it 113-8877665-4321098?)\n\nThe item arrived 2 weeks ago and the screen is cracked after normal use. I want my money back",
+    "attachments": [],
+    "lang": "en",
+    "flags": ["reply_chain_quote", "ambiguous_order_number"]
+  },
+  {
+    "message_id": "msg_1009",
+    "channel": "email",
+    "order_hint": null,
+    "customer_id": "A3BUYER0008",
+    "sent_at": "2025-06-09T16:20:00Z",
+    "text": "Hello, I received my parcel today and the item is damaged. Please see the attached invoice for order details. I want a replacement.",
+    "attachments": [
+      { "type": "pdf", "uri": "s3://mock-bucket/docs/invoice_1009.pdf", "sha256": "mock_sha_invoice_01", "quality_hint": "invoice contains order number" }
+    ],
+    "lang": "en",
+    "flags": ["order_number_in_attachment"]
+  },
+  {
+    "message_id": "msg_1010",
+    "channel": "email",
+    "order_hint": null,
+    "customer_id": null,
+    "sent_at": "2025-06-10T07:05:00Z",
+    "text": "Bonjour, je n'ai jamais recu mon colis. C'est scandaleux, remboursez-moi !",
+    "attachments": [],
+    "lang": "fr",
+    "flags": ["no_order_hint", "negative_sentiment"]
+  }
+]

@@ -1,0 +1,15 @@
+[project]
+name = "asda-risk"
+version = "0.1.0"
+description = "风险评分 + 硬闸门（自动/人工分流的闸门，硬闸门不可被模型覆盖）"
+requires-python = ">=3.11"
+dependencies = [
+    "asda-core>=0.1.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

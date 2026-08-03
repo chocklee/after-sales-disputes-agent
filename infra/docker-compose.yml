@@ -1,0 +1,29 @@
+# 本地开发环境：mock 数据层的运行底座
+# 用法：docker compose up -d
+services:
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: asda-mailpit
+    ports:
+      - "1025:1025"   # SMTP：接收出站邮件（执行器发送目标）
+      - "1143:1143"   # IMAP：入站邮件轮询（email-imap connector 真实走 IMAP）
+      - "8025:8025"   # Web UI + API：查看邮件渲染 / 注入测试邮件
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: asda-postgres
+    environment:
+      POSTGRES_USER: asda
+      POSTGRES_PASSWORD: asda_dev
+      POSTGRES_DB: asda
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+  redis:
+    image: redis:7-alpine
+    container_name: asda-redis
+    ports:
+      - "6379:6379"
+
+volumes:
+  pgdata:

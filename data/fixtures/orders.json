@@ -1,0 +1,100 @@
+[
+  {
+    "order_number": "113-1234567-8901234",
+    "marketplace": "amazon_us",
+    "fulfillment_channel": "FBM",
+    "purchased_at": "2025-06-01T10:00:00Z",
+    "amount_total": 25.99,
+    "currency": "USD",
+    "customer_id": "A3BUYER0001",
+    "items": [
+      { "sku": "SKU-A1", "asin": "B0EXAMPLE1", "title": "Shockproof Phone Case", "quantity": 1, "unit_price": 25.99, "category": "electronics_accessory" }
+    ],
+    "ship_address": { "country": "US", "state": "CA", "zip": "90001" },
+    "status": "Shipped"
+  },
+  {
+    "order_number": "113-2233445-6789012",
+    "marketplace": "amazon_us",
+    "fulfillment_channel": "FBA",
+    "purchased_at": "2025-06-02T08:30:00Z",
+    "amount_total": 45.0,
+    "currency": "USD",
+    "customer_id": "A3BUYER0002",
+    "items": [
+      { "sku": "SKU-B2", "asin": "B0EXAMPLE2", "title": "Wireless Earbuds", "quantity": 1, "unit_price": 45.0, "category": "electronics" }
+    ],
+    "ship_address": { "country": "US", "state": "TX", "zip": "75001" },
+    "status": "Shipped"
+  },
+  {
+    "order_number": "113-3344556-7890123",
+    "marketplace": "amazon_us",
+    "fulfillment_channel": "FBM",
+    "purchased_at": "2025-05-20T14:00:00Z",
+    "amount_total": 189.0,
+    "currency": "USD",
+    "customer_id": "A3BUYER0003",
+    "items": [
+      { "sku": "SKU-C3", "asin": "B0EXAMPLE3", "title": "Mechanical Keyboard 75%", "quantity": 1, "unit_price": 189.0, "category": "electronics" }
+    ],
+    "ship_address": { "country": "US", "state": "NY", "zip": "10001" },
+    "status": "Delivered"
+  },
+  {
+    "order_number": "113-4455667-8901234",
+    "marketplace": "amazon_us",
+    "fulfillment_channel": "FBM",
+    "purchased_at": "2025-05-25T09:00:00Z",
+    "amount_total": 32.5,
+    "currency": "USD",
+    "customer_id": "A3BUYER0004",
+    "items": [
+      { "sku": "SKU-D4", "asin": "B0EXAMPLE4", "title": "USB-C Cable 2m", "quantity": 2, "unit_price": 16.25, "category": "electronics_accessory" }
+    ],
+    "ship_address": { "country": "DE", "zip": "10115" },
+    "status": "In Transit"
+  },
+  {
+    "order_number": "113-5566778-9012345",
+    "marketplace": "amazon_us",
+    "fulfillment_channel": "FBM",
+    "purchased_at": "2025-05-28T11:00:00Z",
+    "amount_total": 58.0,
+    "currency": "USD",
+    "customer_id": "A3BUYER0005",
+    "items": [
+      { "sku": "SKU-E5", "asin": "B0EXAMPLE5", "title": "Yoga Mat 6mm", "quantity": 1, "unit_price": 58.0, "category": "sports" }
+    ],
+    "ship_address": { "country": "US", "state": "FL", "zip": "33101" },
+    "status": "Delivered"
+  },
+  {
+    "order_number": "113-6677889-0123456",
+    "marketplace": "amazon_us",
+    "fulfillment_channel": "FBM",
+    "purchased_at": "2025-05-30T16:00:00Z",
+    "amount_total": 19.99,
+    "currency": "USD",
+    "customer_id": "A3BUYER0006",
+    "items": [
+      { "sku": "SKU-F6", "asin": "B0EXAMPLE6", "title": "Desk Organizer", "quantity": 1, "unit_price": 19.99, "category": "home" }
+    ],
+    "ship_address": { "country": "US", "state": "WA", "zip": "98001" },
+    "status": "Returned"
+  },
+  {
+    "order_number": "113-7788990-1234567",
+    "marketplace": "amazon_us",
+    "fulfillment_channel": "FBM",
+    "purchased_at": "2025-06-03T07:00:00Z",
+    "amount_total": 39.99,
+    "currency": "USD",
+    "customer_id": "A3BUYER0007",
+    "items": [
+      { "sku": "SKU-G7", "asin": "B0EXAMPLE7", "title": "LED Desk Lamp", "quantity": 1, "unit_price": 39.99, "category": "home" }
+    ],
+    "ship_address": { "country": "US", "state": "IL", "zip": "60601" },
+    "status": "Delivered"
+  }
+]

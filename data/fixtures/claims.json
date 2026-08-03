@@ -1,0 +1,50 @@
+[
+  {
+    "claim_id": "A2Z-2025-0001",
+    "order_number": "113-5566778-9012345",
+    "buyer_claim": "ITEM_NOT_RECEIVED",
+    "amount": 58.0,
+    "currency": "USD",
+    "status": "OPEN",
+    "filed_at": "2025-06-08T10:00:00Z",
+    "response_deadline": "2025-06-11T10:00:00Z",
+    "customer_id": "A3BUYER0005",
+    "note": "已签收但买家称未收到 → 期望生成签收证据辩护（时限余量充足）"
+  },
+  {
+    "claim_id": "A2Z-2025-0002",
+    "order_number": "113-3344556-7890123",
+    "buyer_claim": "DAMAGED",
+    "amount": 189.0,
+    "currency": "USD",
+    "status": "OPEN",
+    "filed_at": "2025-06-09T08:00:00Z",
+    "response_deadline": "2025-06-09T18:00:00Z",
+    "customer_id": "A3BUYER0003",
+    "note": "大额+时限仅剩10h → 红色闸门 + 时限告警 P1"
+  },
+  {
+    "claim_id": "A2Z-2025-0003",
+    "order_number": "113-7788990-1234567",
+    "buyer_claim": "ITEM_NOT_AS_DESCRIBED",
+    "amount": 39.99,
+    "currency": "USD",
+    "status": "OPEN",
+    "filed_at": "2025-06-09T09:00:00Z",
+    "response_deadline": "2025-06-11T12:00:00Z",
+    "customer_id": "A3BUYER0007",
+    "note": "买家 A2Z 历史 3 次 → 硬闸门 G2（恶意索赔必须人工）"
+  },
+  {
+    "claim_id": "A2Z-2025-0004",
+    "order_number": "113-4455667-8901234",
+    "buyer_claim": "ITEM_NOT_RECEIVED",
+    "amount": 32.5,
+    "currency": "USD",
+    "status": "OPEN",
+    "filed_at": "2025-06-09T12:00:00Z",
+    "response_deadline": "2025-06-12T12:00:00Z",
+    "customer_id": "A3BUYER0004",
+    "note": "物流停滞7天 → 卖家责任，自动生成退款+物流调查回复"
+  }
+]
