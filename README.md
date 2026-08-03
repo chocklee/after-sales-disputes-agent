@@ -155,6 +155,22 @@ uv sync            # 安装 workspace 全部包 + dev 组
 1. 周报报表 API（weekly_reports 表已就绪）
 2. 评估集回归工具（data/eval/ 已有种子数据）
 3. 真实 SP-API connector（需亚马逊开发者账号）
+4. **图片分析接入流水线**（多模态破损检测，详见下方「图片分析（待接入）」说明）
+
+### 图片分析（待接入）
+
+**现状**：多模态破损检测的上层能力已就绪，但流水线从未调用——
+- ✅ `LLMPorts.analyze_image` 协议、`LLMClient` / `LangChainLLMClient` 两个客户端实现（视觉模型独立配置 `ASDA_LLM_VISION_MODEL`）
+- ✅ `ImageAnalysis` 证据模型、证据评分逻辑、`IMAGE_ANALYSIS` 证据枚举
+- ❌ `collect_evidence` 不下载附件、不调 `analyze_image`——`bundle.images` 恒为空，证据链无图片分析
+- ⚠️ 当前 R5（破损）规则只依赖 `has_image`（附件里有没有图）布尔 + 买家描述，图片内容未参与判定
+
+**接入方案**（约 3 处改动）：
+1. `EvidencePorts` 加 `get_attachment(uri) -> bytes | None`：connector 实现下载（mock 从本地 fixtures 图片读，生产从 S3）
+2. `collect_evidence`：有 image 附件 → 下载 → `analyze_image` → 填 `bundle.images` + `IMAGE_ANALYSIS` 证据 + `llm_call` trace（图片分析计为辅助调用，UI 自动展示）
+3. fixtures 准备真实图片文件（mock attachments 的 uri 指向本地图片）
+
+**预期收益**：破损判定从"买家说破损 + 有图"升级为"规则 R5 + 模型图片分析（破损类型/严重度/置信度）"双重证据，判定依据更扎实。
 
 ---
 
