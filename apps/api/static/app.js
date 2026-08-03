@@ -192,6 +192,10 @@ function renderEvidenceList(evidence) {
       case "llm_call": {
         // LLM/RAG 工具调用轨迹：工具名 + 依据摘要 + 耗时（判定依据审计）
         const tool = LLM_TOOL_LABEL[p.tool] || p.tool || "—";
+        // 区分工具类型：adjudicate 才是判定来源；其余是证据采集辅助工具
+        const kindBadge = p.tool === "adjudicate"
+          ? `<span class="badge" style="background:var(--blue-bg);color:var(--blue)">裁决</span>`
+          : `<span class="badge" style="background:var(--gray-bg);color:var(--gray)">辅助</span>`;
         const okBadge = p.ok === false ? `<span class="badge red">失败</span>` : `<span class="badge green">成功</span>`;
         const ms = p.ms != null ? `${p.ms}ms` : "";
         let basis = "";
@@ -215,7 +219,7 @@ function renderEvidenceList(evidence) {
               ${p.input !== undefined ? `<details class="ev-raw"><summary>模型输入</summary><div class="io-box">${fmtKV(p.input)}</div></details>` : ""}
               ${p.output !== undefined ? `<details class="ev-raw"><summary>模型输出</summary><div class="io-box">${fmtKV(p.output)}</div></details>` : ""}
             </div>` : "";
-        return evSection(`${head}<div class="ev-line">${okBadge}
+        return evSection(`${head}<div class="ev-line">${kindBadge} ${okBadge}
           <span class="ev-title">${esc(tool)}</span><span class="muted">${ms}</span></div>
           ${basis ? `<div class="muted">${basis}</div>` : ""}${ioBlock}`, raw);
       }
@@ -367,7 +371,20 @@ function renderDetail(c) {
 
     <div class="section">
       <h2>Agent 判定</h2>
-      <div class="kv-row"><div class="k">判定来源</div><div class="v">${v.source === "rule" ? "规则引擎" : v.source === "llm" ? "LLM 裁决" : esc(v.source || "—")}</div></div>
+      <div class="kv-row"><div class="k">判定来源</div><div class="v">${v.source === "rule" ? "规则引擎" : v.source === "llm" ? "LLM 裁决" : esc(v.source || "—")}
+        ${(() => {
+          // 说明：有 LLM 调用但非裁决时给出提示，避免"调用了大模型=LLM 判定"的误解
+          const calls = (c.evidence || []).filter((e) => e.evidence_type === "llm_call");
+          const adj = calls.filter((e) => e.payload.tool === "adjudicate");
+          if (v.source === "rule" && calls.length > 0 && adj.length === 0) {
+            return `<div class="muted" style="font-size:12px;margin-top:2px">规则引擎命中，未走 LLM 裁决；LLM 仅辅助 ${calls.length} 次（信号抽取/翻译/政策检索）</div>`;
+          }
+          if (adj.length > 0) {
+            return `<div class="muted" style="font-size:12px;margin-top:2px">LLM 裁决 ${adj.length} 次 + 辅助调用 ${calls.length - adj.length} 次</div>`;
+          }
+          return "";
+        })()}
+      </div></div>
       <div class="kv-row"><div class="k">建议动作</div><div class="v">${esc(ACTION_LABEL[v.suggested_action] || v.suggested_action || "—")}</div></div>
       <div class="kv-row"><div class="k">置信度</div><div class="v">${v.confidence != null ? v.confidence : "—"}</div></div>
       <div class="kv-row"><div class="k">政策引用</div>
