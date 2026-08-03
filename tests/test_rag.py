@@ -174,3 +174,19 @@ def test_hash_embed_deterministic_and_normalized():
     assert a != c
     norm = sum(x * x for x in a) ** 0.5
     assert abs(norm - 1.0) < 0.01  # 近似归一化（余弦相似度可比）
+
+
+def test_embedding_failure_falls_back_to_hash(caplog):
+    """embedding API 失败 → 降级 hash 向量（流水线不崩，检索低于阈值转人工）。"""
+    from asda_rag.embed import EmbeddingClient as EC
+
+    client = EC(Settings(_env_file=None, llm_api_key="sk-test"))
+    assert client._embeddings is not None
+
+    async def boom(texts):
+        raise RuntimeError("simulated embedding failure")
+
+    client._embeddings.aembed_documents = boom
+    vec = asyncio.run(client.embed(["hello"]))
+    assert len(vec[0]) == EC.EMBED_DIM  # hash 向量兜底
+    assert vec[0] == EC._hash_embed("hello")

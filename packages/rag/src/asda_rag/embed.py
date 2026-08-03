@@ -8,9 +8,12 @@ base_url 配置，见 ASDA_LLM_BASE_URL / ASDA_LLM_EMBEDDING_MODEL）；
 from __future__ import annotations
 
 import hashlib
+import logging
 from typing import Any
 
 from asda_core.config import Settings
+
+logger = logging.getLogger("asda.rag.embed")
 
 
 class EmbeddingClient:
@@ -23,15 +26,22 @@ class EmbeddingClient:
             from langchain_openai import OpenAIEmbeddings
             from pydantic import SecretStr
 
+            # embedding 独立端点优先（DeepSeek 等主模型供应商无 embeddings API 时
+            # 可单独指向硅基流动/智谱/OpenAI；留空回退主 LLM 端点）
+            base_url = settings.llm_embedding_base_url or settings.llm_base_url
             self._embeddings = OpenAIEmbeddings(
                 model=self._model,
                 api_key=SecretStr(settings.llm_api_key),
-                base_url=settings.llm_base_url or None,
+                base_url=base_url or None,
             )
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if self._embeddings is not None:
-            return await self._embeddings.aembed_documents(texts)
+            try:
+                return await self._embeddings.aembed_documents(texts)
+            except Exception as e:  # noqa: BLE001 —— embedding 失败不阻断流水线：
+                # 降级 hash 向量 → 检索结果低于阈值 → 无政策引用 → 转人工（比崩溃安全）
+                logger.warning("embedding API 调用失败，降级 hash 向量: %s", e)
         return [self._hash_embed(t) for t in texts]
 
     @staticmethod
