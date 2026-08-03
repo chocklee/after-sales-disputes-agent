@@ -47,6 +47,34 @@ function ioValue(key, v) {
   return v;
 }
 
+function renderAdjudicateInput(inp) {
+  // LLM 裁决输入：字段表格 + 商品/政策条款子表格（比逐行 kv 更清晰）
+  if (!inp || typeof inp !== "object") return fmtKV(inp);
+  const os = inp.order_summary || {};
+  const ls = inp.logistics_summary || {};
+  const items = (os.items || []).map((i) =>
+    `<tr><td>${esc(i.sku || "")}</td><td>${esc(i.title || "")}</td><td>${esc(i.category || "")}</td><td>${i.quantity ?? ""}</td><td>${esc(os.currency || "")} ${i.unit_price ?? ""}</td></tr>`
+  ).join("");
+  const chunks = (inp.policy_chunks || []).map((c) =>
+    `<tr><td>${esc(c.policy_id || "")}</td><td class="tbl-text">${esc(c.content || "")}</td><td>${c.score ?? ""}</td></tr>`
+  ).join("");
+  const anomalies = (ls.anomalies || []).map((a) => ANOMALY_LABEL[a] || a).join("、") || "无";
+  const imgs = (inp.image_analyses || []).map((ia) => esc(ia.summary_en || ia.damage_type || "")).join("; ") || "无";
+  const rows = [
+    ["站点", esc(inp.marketplace || "—")],
+    ["买家消息", `<div class="io-text">${esc(inp.buyer_message_en || "")}</div>`],
+    ["订单摘要", `金额 ${esc(String(os.amount_total ?? "—"))} ${esc(os.currency || "")} · 购买时间 ${fmtTime(os.purchased_at)}`
+      + (items ? `<table class="io-tbl"><thead><tr><th>SKU</th><th>商品</th><th>类目</th><th>数量</th><th>单价</th></tr></thead><tbody>${items}</tbody></table>` : "")],
+    ["物流摘要", `已签收 ${ls.delivered ? "是" : "否"} · 运输天数 ${ls.time_in_transit_days ?? "—"} · 异常 ${anomalies}`],
+    ["图片分析", imgs],
+    ["政策条款", chunks
+      ? `<table class="io-tbl"><thead><tr><th>政策ID</th><th>原文</th><th>相似度</th></tr></thead><tbody>${chunks}</tbody></table>`
+      : "无（未检索到政策）"],
+    ["自动退款上限", esc(String(inp.auto_refund_limit ?? "—"))],
+  ];
+  return `<table class="io-tbl io-kv"><tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join("")}</tbody></table>`;
+}
+
 function fmtKV(obj, depth = 0) {
   // 模型输入/输出可读渲染：key: value 行 + 嵌套缩进（不裸 JSON）
   if (obj == null) return '<span class="muted">—</span>';
@@ -213,10 +241,10 @@ function renderEvidenceList(evidence) {
           basis = `${p.chars_in ?? "—"} 字符 → ${p.chars_out ?? "—"} 字符`;
         }
         if (p.error) basis += ` · 错误：${esc(p.error)}`;
-        // 模型完整输入/输出（默认折叠，可回放审计）
+        // 模型完整输入/输出（默认折叠，可回放审计）；裁决输入用表格展示
         const ioBlock = (p.input !== undefined || p.output !== undefined)
           ? `<div class="io">
-              ${p.input !== undefined ? `<details class="ev-raw"><summary>模型输入</summary><div class="io-box">${fmtKV(p.input)}</div></details>` : ""}
+              ${p.input !== undefined ? `<details class="ev-raw"${p.tool === "adjudicate" ? " open" : ""}><summary>模型输入</summary><div class="io-box">${p.tool === "adjudicate" ? renderAdjudicateInput(p.input) : fmtKV(p.input)}</div></details>` : ""}
               ${p.output !== undefined ? `<details class="ev-raw"><summary>模型输出</summary><div class="io-box">${fmtKV(p.output)}</div></details>` : ""}
             </div>` : "";
         return evSection(`${head}<div class="ev-line">${kindBadge} ${okBadge}

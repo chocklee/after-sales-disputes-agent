@@ -268,3 +268,16 @@ body {
 .io-line { display: flex; gap: 8px; align-items: baseline; padding: 1px 0; }
 .io-line .k { color: var(--text-2); font-size: 12px; min-width: 76px; flex-shrink: 0; }
 .io-text { white-space: pre-wrap; word-break: break-word; }
+
+/* ---------- 模型输入/输出表格 ---------- */
+.io-tbl {
+  width: 100%; border-collapse: collapse; margin-top: 4px;
+  font-size: 12px;
+}
+.io-tbl th, .io-tbl td {
+  border: 1px solid var(--border); padding: 4px 8px; text-align: left;
+  vertical-align: top; line-height: 1.6;
+}
+.io-tbl thead th { background: var(--gray-bg); color: var(--text-2); font-weight: 600; }
+.io-kv th { width: 110px; background: var(--gray-bg); color: var(--text-2); font-weight: 600; white-space: nowrap; }
+.tbl-text { word-break: break-word; max-width: 380px; }
