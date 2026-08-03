@@ -40,6 +40,13 @@ class MockSpApiConnector:
             resp.raise_for_status()
         return resp.json().get("claims", [])
 
+    async def poll_returns(self) -> list[dict[str, Any]]:
+        """FBA 退货申请轮询（SP-API Returns）：return_reason_code 即判定主要证据。"""
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(f"{self.base_url}/returns", timeout=10)
+            resp.raise_for_status()
+        return resp.json().get("returns", [])
+
     # ---------- 证据收集（流水线调用） ----------
 
     async def get_order(self, order_number: str) -> dict[str, Any] | None:

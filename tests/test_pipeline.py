@@ -179,3 +179,67 @@ def test_signals_llm_failure_falls_back_to_regex():
     # LLM 失败 → 信号全 False → R1 不命中 → 规则未命中走 LLM 裁决兜底 → 人工
     assert state["case"].status == CaseStatus.AWAITING_HUMAN
     assert state["verdict"].source == "llm"
+
+
+def test_llm_trace_recorded_in_evidence():
+    """LLM 判定依据：规则未命中时，调用轨迹（工具+依据+耗时）进证据链。"""
+    ports = FakePorts()
+    state = run(
+        make_event(text="The item is okay but I changed my mind, can I return it? It arrived yesterday.",
+                   order_hint="113-1234567-8901234"),
+        ports,
+    )
+    calls = [e for e in state["case"].evidence if e.evidence_type == EvidenceType.LLM_CALL]
+    tools = [e.payload["tool"] for e in calls]
+    # 规则未命中 → 必须调用 LLM 裁决；信号正则未命中 → 信号抽取也走了 LLM
+    assert "adjudicate" in tools
+    assert "analyze_signals" in tools
+    adj = next(e.payload for e in calls if e.payload["tool"] == "adjudicate")
+    assert adj["ok"] is True
+    assert adj["ms"] >= 0
+    assert adj["issue"] == "other" and adj["liability"] == "undetermined"  # 依据=裁决结论
+
+
+def test_llm_trace_absent_when_rules_hit():
+    """规则命中（R5 破损）→ 不调 LLM 裁决，证据链无 adjudicate 调用记录。"""
+    ports = FakePorts()
+    state = run(
+        make_event(text=CRACKED_MSG, order_hint="113-1234567-8901234",
+                   attachments=[{"type": "image", "uri": "s3://mock/cracked.jpg", "sha256": "h1"}]),
+        ports,
+    )
+    calls = [e for e in state["case"].evidence if e.evidence_type == EvidenceType.LLM_CALL]
+    assert all(e.payload["tool"] != "adjudicate" for e in calls)
+    assert state["verdict"].source == "rule"
+
+
+def test_fba_return_request_damaged_rules_hit():
+    """FBA 退货申请：DAMAGED 原因码 → R5 政策路径 → 卖家责任退款（需人工确认）。"""
+    ports = FakePorts()
+    state = run(
+        make_event(channel="return_request", channel_ref="ret_1",
+                   text="FBA return request: reason code DAMAGED",
+                   order_hint="113-2233445-6789012", return_reason_code="DAMAGED"),
+        ports,
+    )
+    assert state["case"].channel.value == "return_request"
+    assert state["verdict"].source == "rule"
+    assert state["verdict"].liability.value == "seller"
+    assert state["verdict"].suggested_action == "refund"
+    assert state["case"].status == CaseStatus.AWAITING_HUMAN  # needs_human：政策路径人工确认
+
+
+def test_a2z_claim_channel_flows():
+    """A-to-Z 索赔事件：channel=a2z_claim 归一化后走完整流水线。"""
+    ports = FakePorts()
+    state = run(
+        make_event(channel="a2z_claim", channel_ref="A2Z-2025-0001",
+                   text="A-to-Z claim: ITEM_NOT_RECEIVED (package not received), amount 58.0 USD",
+                   order_hint="113-5566778-9012345"),
+        ports,
+    )
+    assert state["case"].channel.value == "a2z_claim"
+    assert state["case"].order_number == "113-5566778-9012345"
+    # 已签收+证明+买家称未收到（文本含 NOT_RECEIVED → 正则命中 lost 信号）→ R1 争议
+    assert state["verdict"].liability.value == "buyer"
+    assert state["case"].status == CaseStatus.AWAITING_HUMAN

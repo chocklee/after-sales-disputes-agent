@@ -77,13 +77,11 @@ async def main() -> int:
     executor = Executor(ports=ports, action_repo=ActionRepository(session_factory), templates=TemplateStore(settings.templates_dir))
     pipeline = Pipeline(ports=ports, llm=llm, settings=settings, repo=repo, rag=rag, executor=executor)
 
+    # 三路入站：站内信 + A-to-Z 索赔 + FBA 退货申请（统一归一化为事件）
+    events: list[dict[str, Any]] = []
     messages = await ports.poll_messages()
-    print(f"从 mock 服务器拉取 {len(messages)} 条站内信\n")
-    print(f"{'事件':<12}{'状态':<18}{'档位':<8}{'判定':<28}{'动作'}")
-    print("-" * 78)
-
     for m in messages:
-        event = {
+        events.append({
             "store_id": "us-main",
             "channel": m["channel"],
             "channel_ref": m["message_id"],
@@ -92,18 +90,43 @@ async def main() -> int:
             "attachments": m.get("attachments", []),
             "order_hint": m.get("order_hint"),
             "buyer": _buyer_from_flags(m.get("flags")),
-        }
-        state = await pipeline.run(event)
+        })
+    for c in await ports.poll_claims():
+        events.append({
+            "store_id": "us-main",
+            "channel": "a2z_claim",
+            "channel_ref": c["claim_id"],
+            "received_at": c["filed_at"],
+            "text": f"A-to-Z claim: {c['buyer_claim']}, amount {c['amount']} {c['currency']}",
+            "order_hint": c["order_number"],
+        })
+    for r in await ports.poll_returns():
+        events.append({
+            "store_id": "us-main",
+            "channel": "return_request",
+            "channel_ref": f"ret_{r['order_id']}",
+            "received_at": r["created_at"],
+            "text": f"FBA return request: reason code {r['return_reason_code']}",
+            "order_hint": r["order_id"],
+            "return_reason_code": r["return_reason_code"],
+        })
+    n_claims = len(await ports.poll_claims())
+    print(f"从 mock 服务器拉取 {len(events)} 条事件（站内信 {len(messages)} / A2Z {n_claims} / 退货 {len(events) - len(messages) - n_claims}）\n")
+    print(f"{'事件':<16}{'渠道':<12}{'状态':<16}{'档位':<8}{'判定':<26}{'动作'}")
+    print("-" * 84)
+
+    for ev in events:
+        state = await pipeline.run(ev)
         case = state["case"]
         if state.get("skip"):
-            print(f"{m['message_id']:<12}{'已存在(幂等跳过)':<18}   （该事件已有终态 case，不重复处理）")
+            print(f"{ev['channel_ref']:<16}{ev['channel']:<12}{'已存在(幂等跳过)':<16}   （该事件已有终态 case，不重复处理）")
             continue
         verdict = state.get("verdict")
         liability = verdict.liability.value if verdict else "-"
         action = verdict.suggested_action if verdict else "-"
         band = state.get("band").value if state.get("band") else "-"
-        print(f"{m['message_id']:<12}{case.status.value:<18}{band:<8}"
-              f"{case.issue_type.value + '/' + liability if case.issue_type else '-':<28}{action}")
+        print(f"{ev['channel_ref']:<16}{ev['channel']:<12}{case.status.value:<16}{band:<8}"
+              f"{case.issue_type.value + '/' + liability if case.issue_type else '-':<26}{action}")
     print("\n演示完成：结果已落库（cases/actions），可用 API 查询：")
     print("  curl localhost:8000/api/v1/cases")
     print("  curl localhost:8000/api/v1/cases/{id}/handoff")

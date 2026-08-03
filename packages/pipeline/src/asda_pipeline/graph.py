@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, TypedDict
@@ -104,6 +105,14 @@ class Pipeline:
         self.executor = executor or Executor(ports=ports, action_repo=MemoryActionRepository(), templates=self._templates)
         self.graph = self._build()
 
+    # ---------- LLM 工具调用轨迹（判定依据审计：页面 + 日志） ----------
+
+    def _trace_llm(self, case: Case, tool: str, summary: dict[str, Any], ms: float, ok: bool = True) -> None:
+        """记录一次 LLM/RAG 工具调用：工具名 + 依据摘要 + 耗时，落证据链并打日志。"""
+        record = {"tool": tool, "ok": ok, "ms": round(ms, 1), **summary}
+        case.add_evidence(EvidenceType.LLM_CALL, record)
+        logger.info(f"llm.trace {kv(case_id=case.id, tool=tool, ok=ok, ms=round(ms, 1))}")
+
     # ---------- 节点 ----------
 
     async def normalize(self, state: PipelineState) -> dict[str, Any]:
@@ -150,10 +159,14 @@ class Pipeline:
         translated = text
         if text and not text.isascii():
             try:
+                t0 = time.perf_counter()
                 translated = await self.llm.translate(text)
+                self._trace_llm(case, "translate", {"chars_in": len(text), "chars_out": len(translated)},
+                                (time.perf_counter() - t0) * 1000)
             except Exception:
+                self._trace_llm(case, "translate", {"chars_in": len(text), "error": "failed"}, 0, ok=False)
                 translated = text  # 翻译失败降级用原文（裁决端可处理）
-        signals = await self._extract_signals(translated)
+        signals = await self._extract_signals(translated, case)
         case.add_evidence(EvidenceType.SIGNAL_ANALYSIS, signals)
 
         tracking = await self.ports.get_tracking_by_order(order_number)
@@ -192,7 +205,7 @@ class Pipeline:
         logger.info(f"evidence.collected {kv(case_id=case.id, order=order_number, tracking=bool(logistics), anomalies=anomalies)}")
         return {"bundle": bundle}
 
-    async def _extract_signals(self, text: str) -> dict[str, Any]:
+    async def _extract_signals(self, text: str, case: Case | None = None) -> dict[str, Any]:
         """混合意图信号抽取：正则快路径命中即用；全部未命中 → LLM 语义分类（失败降级正则结果）。
 
         正则只覆盖少量高置信措辞；LLM 兜底负责正则抓不住的语义表达（口语/拼写错误/多语言）。
@@ -209,13 +222,23 @@ class Pipeline:
 
         cache_key = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if cache_key in _SIGNAL_CACHE:
+            if case is not None:  # 缓存命中：记录轨迹（cached 标记），不再调 LLM
+                self._trace_llm(case, "analyze_signals", {"text": text[:200], "cached": True,
+                                                          "signals": {k: _SIGNAL_CACHE[cache_key].get(k) for k in ("reports_lost", "address_error", "threatens_review")}}, 0)
             return _SIGNAL_CACHE[cache_key]
 
         signals = {**regex_hits, "issue_hint": ""}  # 默认（LLM 失败时降级为纯正则结果）
         try:
+            t0 = time.perf_counter()
             llm_out = await self.llm.analyze_signals(text)
+            if case is not None:
+                self._trace_llm(case, "analyze_signals",
+                                {"text": text[:200], "signals": {k: llm_out.get(k) for k in ("reports_lost", "address_error", "threatens_review")}},
+                                (time.perf_counter() - t0) * 1000)
             signals = {**regex_hits, **llm_out}  # 合并：LLM 缺字段时保留正则/默认值
         except Exception:
+            if case:
+                self._trace_llm(case, "analyze_signals", {"text": text[:200], "error": "failed"}, 0, ok=False)
             logger.warning("signals.llm_failed fallback=regex")
         _SIGNAL_CACHE[cache_key] = signals
         return signals
@@ -244,12 +267,19 @@ class Pipeline:
             if self.rag is not None:
                 items = order.get("items") or []
                 category = items[0].get("category") if items else None
+                t0 = time.perf_counter()
                 policy_chunks = await self.rag.retrieve(
                     text[:300],
                     marketplace=order.get("marketplace", "amazon_us"),
                     category=category,
                 )
+                self._trace_llm(case, "rag.retrieve",
+                                {"query": text[:200], "marketplace": order.get("marketplace", "amazon_us"),
+                                 "category": category, "hits": len(policy_chunks),
+                                 "policy_ids": [c.get("policy_id") for c in policy_chunks]},
+                                (time.perf_counter() - t0) * 1000)
             logger.info(f"adjudicate.llm {kv(case_id=case.id, rag_hits=len(policy_chunks), marketplace=order.get('marketplace', 'amazon_us'))}")
+            t0 = time.perf_counter()
             llm_result = await self.llm.adjudicate(
                 marketplace=order.get("marketplace", "amazon_us"),
                 buyer_message_en=text,
@@ -269,6 +299,13 @@ class Pipeline:
                 auto_refund_limit=self.settings.auto_refund_limit,
             )
             verdict = Verdict.model_validate(llm_result)
+            self._trace_llm(case, "adjudicate",
+                            {"marketplace": order.get("marketplace", "amazon_us"),
+                             "policy_chunks": len(policy_chunks),
+                             "issue": verdict.issue_type.value, "liability": verdict.liability.value,
+                             "action": verdict.suggested_action, "confidence": verdict.confidence,
+                             "citations": [c.policy_id for c in verdict.policy_citations]},
+                            (time.perf_counter() - t0) * 1000)
 
         case.verdict = verdict
         case.issue_type = verdict.issue_type

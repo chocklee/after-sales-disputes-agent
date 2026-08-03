@@ -8,9 +8,20 @@
     "currency": "USD",
     "customer_id": "A3BUYER0001",
     "items": [
-      { "sku": "SKU-A1", "asin": "B0EXAMPLE1", "title": "Shockproof Phone Case", "quantity": 1, "unit_price": 25.99, "category": "electronics_accessory" }
+      {
+        "sku": "SKU-A1",
+        "asin": "B0EXAMPLE1",
+        "title": "Shockproof Phone Case",
+        "quantity": 1,
+        "unit_price": 25.99,
+        "category": "electronics_accessory"
+      }
     ],
-    "ship_address": { "country": "US", "state": "CA", "zip": "90001" },
+    "ship_address": {
+      "country": "US",
+      "state": "CA",
+      "zip": "90001"
+    },
     "status": "Shipped"
   },
   {
@@ -22,9 +33,20 @@
     "currency": "USD",
     "customer_id": "A3BUYER0002",
     "items": [
-      { "sku": "SKU-B2", "asin": "B0EXAMPLE2", "title": "Wireless Earbuds", "quantity": 1, "unit_price": 45.0, "category": "electronics" }
+      {
+        "sku": "SKU-B2",
+        "asin": "B0EXAMPLE2",
+        "title": "Wireless Earbuds",
+        "quantity": 1,
+        "unit_price": 45.0,
+        "category": "electronics"
+      }
     ],
-    "ship_address": { "country": "US", "state": "TX", "zip": "75001" },
+    "ship_address": {
+      "country": "US",
+      "state": "TX",
+      "zip": "75001"
+    },
     "status": "Shipped"
   },
   {
@@ -36,9 +58,20 @@
     "currency": "USD",
     "customer_id": "A3BUYER0003",
     "items": [
-      { "sku": "SKU-C3", "asin": "B0EXAMPLE3", "title": "Mechanical Keyboard 75%", "quantity": 1, "unit_price": 189.0, "category": "electronics" }
+      {
+        "sku": "SKU-C3",
+        "asin": "B0EXAMPLE3",
+        "title": "Mechanical Keyboard 75%",
+        "quantity": 1,
+        "unit_price": 189.0,
+        "category": "electronics"
+      }
     ],
-    "ship_address": { "country": "US", "state": "NY", "zip": "10001" },
+    "ship_address": {
+      "country": "US",
+      "state": "NY",
+      "zip": "10001"
+    },
     "status": "Delivered"
   },
   {
@@ -50,9 +83,19 @@
     "currency": "USD",
     "customer_id": "A3BUYER0004",
     "items": [
-      { "sku": "SKU-D4", "asin": "B0EXAMPLE4", "title": "USB-C Cable 2m", "quantity": 2, "unit_price": 16.25, "category": "electronics_accessory" }
+      {
+        "sku": "SKU-D4",
+        "asin": "B0EXAMPLE4",
+        "title": "USB-C Cable 2m",
+        "quantity": 2,
+        "unit_price": 16.25,
+        "category": "electronics_accessory"
+      }
     ],
-    "ship_address": { "country": "DE", "zip": "10115" },
+    "ship_address": {
+      "country": "DE",
+      "zip": "10115"
+    },
     "status": "In Transit"
   },
   {
@@ -64,9 +107,20 @@
     "currency": "USD",
     "customer_id": "A3BUYER0005",
     "items": [
-      { "sku": "SKU-E5", "asin": "B0EXAMPLE5", "title": "Yoga Mat 6mm", "quantity": 1, "unit_price": 58.0, "category": "sports" }
+      {
+        "sku": "SKU-E5",
+        "asin": "B0EXAMPLE5",
+        "title": "Yoga Mat 6mm",
+        "quantity": 1,
+        "unit_price": 58.0,
+        "category": "sports"
+      }
     ],
-    "ship_address": { "country": "US", "state": "FL", "zip": "33101" },
+    "ship_address": {
+      "country": "US",
+      "state": "FL",
+      "zip": "33101"
+    },
     "status": "Delivered"
   },
   {
@@ -78,9 +132,20 @@
     "currency": "USD",
     "customer_id": "A3BUYER0006",
     "items": [
-      { "sku": "SKU-F6", "asin": "B0EXAMPLE6", "title": "Desk Organizer", "quantity": 1, "unit_price": 19.99, "category": "home" }
+      {
+        "sku": "SKU-F6",
+        "asin": "B0EXAMPLE6",
+        "title": "Desk Organizer",
+        "quantity": 1,
+        "unit_price": 19.99,
+        "category": "home"
+      }
     ],
-    "ship_address": { "country": "US", "state": "WA", "zip": "98001" },
+    "ship_address": {
+      "country": "US",
+      "state": "WA",
+      "zip": "98001"
+    },
     "status": "Returned"
   },
   {
@@ -92,9 +157,70 @@
     "currency": "USD",
     "customer_id": "A3BUYER0007",
     "items": [
-      { "sku": "SKU-G7", "asin": "B0EXAMPLE7", "title": "LED Desk Lamp", "quantity": 1, "unit_price": 39.99, "category": "home" }
+      {
+        "sku": "SKU-G7",
+        "asin": "B0EXAMPLE7",
+        "title": "LED Desk Lamp",
+        "quantity": 1,
+        "unit_price": 39.99,
+        "category": "home"
+      }
     ],
-    "ship_address": { "country": "US", "state": "IL", "zip": "60601" },
+    "ship_address": {
+      "country": "US",
+      "state": "IL",
+      "zip": "60601"
+    },
     "status": "Delivered"
+  },
+  {
+    "order_number": "113-8899001-2345678",
+    "marketplace": "amazon_us",
+    "fulfillment_channel": "FBA",
+    "purchased_at": "2025-06-08T09:00:00Z",
+    "amount_total": 21.5,
+    "currency": "USD",
+    "customer_id": "A3BUYER0011",
+    "items": [
+      {
+        "sku": "SKU-H8",
+        "asin": "B0EXAMPLE8",
+        "title": "Stainless Steel Water Bottle",
+        "quantity": 1,
+        "unit_price": 21.5,
+        "category": "home_kitchen"
+      }
+    ],
+    "ship_address": {
+      "country": "US",
+      "state": "TX",
+      "zip": "73301"
+    },
+    "status": "Shipped"
+  },
+  {
+    "order_number": "113-8899002-3456789",
+    "marketplace": "amazon_us",
+    "fulfillment_channel": "FBA",
+    "purchased_at": "2025-06-09T14:00:00Z",
+    "amount_total": 18.99,
+    "currency": "USD",
+    "customer_id": "A3BUYER0012",
+    "items": [
+      {
+        "sku": "SKU-I9",
+        "asin": "B0EXAMPLE9",
+        "title": "USB-C Cable 2m",
+        "quantity": 2,
+        "unit_price": 9.5,
+        "category": "electronics"
+      }
+    ],
+    "ship_address": {
+      "country": "US",
+      "state": "FL",
+      "zip": "33101"
+    },
+    "status": "Shipped"
   }
 ]

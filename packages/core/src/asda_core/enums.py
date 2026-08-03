@@ -65,6 +65,7 @@ class EvidenceType(StrEnum):
     TRACKING_EVENTS = "tracking_events"  # 原始轨迹事件全量（审计/人工复核可回放）
     IMAGE_ANALYSIS = "image_analysis"
     POLICY_CITATION = "policy_citation"
+    LLM_CALL = "llm_call"  # LLM/RAG 工具调用轨迹（判定依据审计）
     MESSAGE_TEXT = "message_text"
     ORDER_SNAPSHOT = "order_snapshot"
     SIGNAL_ANALYSIS = "signal_analysis"

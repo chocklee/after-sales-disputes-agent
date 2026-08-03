@@ -36,7 +36,7 @@ def _load(name: str) -> list[dict[str, Any]]:
 # fixtures 是静态日期（2025-06），若系统时间已远，未妥投轨迹会被误判为"停滞 7 天"。
 # 加载时把所有 ISO 时间戳整体平移到最近（保持相对间隔），使判定不受日期过期影响。
 
-_TIME_KEYS = {"purchased_at", "occurred_at", "sent_at", "filed_at", "response_deadline"}
+_TIME_KEYS = {"purchased_at", "occurred_at", "sent_at", "filed_at", "response_deadline", "created_at"}
 
 
 def _all_ts(obj: Any, out: list[datetime]) -> None:
@@ -188,15 +188,21 @@ def create_refund(req: RefundRequest) -> dict[str, Any]:
 
 # ---------- 退货申请（对齐 SP-API Returns） ----------
 
+RETURNS: list[dict[str, Any]] = _load("returns.json")
+_shift_timestamps(RETURNS)
+
+
 @app.get("/returns")
-def list_returns() -> dict[str, Any]:
-    """FBA 路径：退货原因码即判定主要证据"""
-    return {
-        "returns": [
-            {"order_id": "113-2233445-6789012", "return_reason_code": "DAMAGED", "status": "SELLER_ACTION_REQUIRED"},
-            {"order_id": "113-6677889-0123456", "return_reason_code": "ADDRESS_ERROR", "status": "SELLER_ACTION_REQUIRED"},
+def list_returns(updated_after: str | None = None) -> dict[str, Any]:
+    """FBA 路径：退货原因码即判定主要证据（fixtures 时间保鲜同上）"""
+    returns = RETURNS
+    if updated_after:
+        cutoff = datetime.fromisoformat(updated_after.replace("Z", "+00:00"))
+        returns = [
+            r for r in RETURNS
+            if datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")) >= cutoff
         ]
-    }
+    return {"returns": returns}
 
 
 # ---------- A-to-Z 索赔（时限扫描/辩护函/高优先级队列测试用） ----------

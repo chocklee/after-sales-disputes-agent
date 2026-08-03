@@ -29,6 +29,10 @@ const ANOMALY_LABEL = {
   delivered_but_claimed_lost: "签收争议（买家称未收到）", late_damage_report: "延迟报破损",
 };
 const SIGNAL_LABEL = { reports_lost: "声称未收到", address_error: "地址错误", threatens_review: "威胁差评/投诉" };
+const LLM_TOOL_LABEL = {
+  translate: "翻译", analyze_signals: "意图信号抽取", adjudicate: "LLM 裁决",
+  "rag.retrieve": "政策检索 (RAG)", analyze_image: "图片分析",
+};
 
 function fmtTime(s) {
   if (!s) return "—";
@@ -128,6 +132,31 @@ function renderEvidenceList(evidence) {
         const conf = p.confidence != null ? `置信度 ${(p.confidence * 100).toFixed(0)}%` : "";
         return evSection(`${head}<div class="ev-line">${damage} <span class="muted">${esc(p.image_ref || "")} · ${conf}</span></div>`
           + (p.summary_en ? `<div class="muted">${esc(p.summary_en)}</div>` : ""), raw);
+      }
+
+      case "llm_call": {
+        // LLM/RAG 工具调用轨迹：工具名 + 依据摘要 + 耗时（判定依据审计）
+        const tool = LLM_TOOL_LABEL[p.tool] || p.tool || "—";
+        const okBadge = p.ok === false ? `<span class="badge red">失败</span>` : `<span class="badge green">成功</span>`;
+        const ms = p.ms != null ? `${p.ms}ms` : "";
+        let basis = "";
+        if (p.tool === "rag.retrieve") {
+          basis = `检索到 ${p.hits ?? 0} 条政策：${esc((p.policy_ids || []).join(", ") || "无")}`;
+        } else if (p.tool === "adjudicate") {
+          basis = `判定 ${esc(p.issue || "—")} / ${esc(p.liability || "—")} · ${esc(p.action || "—")} · 置信度 ${p.confidence ?? "—"}`
+            + (p.citations?.length ? ` · 引用 ${esc(p.citations.join(", "))}` : "")
+            + (p.policy_chunks != null ? ` · 依据 ${p.policy_chunks} 条政策` : "");
+        } else if (p.tool === "analyze_signals") {
+          const s = p.signals || {};
+          basis = `${esc(p.text || "").slice(0, 80)} → ${["reports_lost", "address_error", "threatens_review"]
+            .filter((k) => s[k]).map((k) => SIGNAL_LABEL[k]).join("、") || "无信号"}`;
+        } else if (p.tool === "translate") {
+          basis = `${p.chars_in ?? "—"} 字符 → ${p.chars_out ?? "—"} 字符`;
+        }
+        if (p.error) basis += ` · 错误：${esc(p.error)}`;
+        return evSection(`${head}<div class="ev-line">${okBadge}
+          <span class="ev-title">${esc(tool)}</span><span class="muted">${ms}</span></div>
+          ${basis ? `<div class="muted">${basis}</div>` : ""}`, raw);
       }
 
       case "policy_citation":

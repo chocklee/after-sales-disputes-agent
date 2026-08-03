@@ -110,6 +110,7 @@ def make_event(
     attachments: list[dict[str, Any]] | None = None,
     sent_at: str | None = None,
     buyer: dict[str, Any] | None = None,
+    return_reason_code: str | None = None,
 ) -> dict[str, Any]:
     """构造归一化事件（对齐 MockSpApiConnector.poll_messages 输出形状）。
 
@@ -127,4 +128,6 @@ def make_event(
     }
     if sent_at:
         event["received_at"] = sent_at
+    if return_reason_code:
+        event["return_reason_code"] = return_reason_code
     return event
