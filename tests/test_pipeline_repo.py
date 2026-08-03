@@ -167,6 +167,13 @@ def test_rule_miss_with_rag_passes_policy_chunks(repo: CaseRepository, loop, eng
     from asda_repo import create_session_factory as _csf
 
     sf = _csf(engine)
+    # 测试隔离：本测试用 hash 向量（无 key），先清空政策库避免与 demo 的真实 bge-m3 向量混存
+    # （混合向量会导致 hash 查询相似度全低 → 检索 0 命中；不恢复，demo/test_rag 自会重建）
+    async def _clear_policies() -> None:
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM policy_chunks"))
+            await conn.execute(text("DELETE FROM policy_documents"))
+    run(loop, _clear_policies())
     embedder = EmbeddingClient(Settings(_env_file=None))
     run(loop, ingest_policies(sf, load_policies_file("data/fixtures/policies.json"), embedder))
     rag = PolicyRetriever(sf, embedder)
