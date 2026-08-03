@@ -8,7 +8,7 @@ from asda_llm.langchain_client import LangChainLLMClient
 
 def test_client_requires_api_key():
     with pytest.raises(LLMError):
-        LLMClient(Settings(llm_api_key=""))
+        LLMClient(Settings(_env_file=None, llm_api_key=""))
 
 
 def test_client_accepts_openai_compatible_base_url():
@@ -25,14 +25,14 @@ def test_client_accepts_openai_compatible_base_url():
 
 
 def test_vision_model_falls_back_to_main():
-    client = LLMClient(Settings(llm_api_key="sk-test", llm_model="deepseek-chat"))
+    client = LLMClient(Settings(_env_file=None, llm_api_key="sk-test", llm_model="deepseek-chat"))
     assert client._vision_model == "deepseek-chat"
 
 
 def test_vision_model_override():
     """主模型无视觉（DeepSeek）时，图片分析可独立指向视觉模型。"""
     client = LLMClient(
-        Settings(llm_api_key="sk-test", llm_model="deepseek-chat", llm_vision_model="qwen-vl-max")
+        Settings(_env_file=None, llm_api_key="sk-test", llm_model="deepseek-chat", llm_vision_model="qwen-vl-max")
     )
     assert client._model == "deepseek-chat"
     assert client._vision_model == "qwen-vl-max"
@@ -49,7 +49,7 @@ def test_parse_json_tolerates_markdown_fence():
 
 def test_langchain_client_requires_api_key():
     with pytest.raises(LLMError):
-        LangChainLLMClient(Settings(llm_api_key=""))
+        LangChainLLMClient(Settings(_env_file=None, llm_api_key=""))
 
 
 def test_langchain_client_constructs_with_base_url():
@@ -69,13 +69,13 @@ def test_langchain_client_constructs_with_base_url():
 
 def test_build_llm_client_switches_by_provider():
     """ASDA_LLM_PROVIDER: langchain（默认统一客户端）| openai（兼容直连）。"""
-    direct = build_llm_client(Settings(llm_api_key="sk-test", llm_provider="openai"))
-    unified = build_llm_client(Settings(llm_api_key="sk-test", llm_provider="langchain"))
+    direct = build_llm_client(Settings(_env_file=None, llm_api_key="sk-test", llm_provider="openai"))
+    unified = build_llm_client(Settings(_env_file=None, llm_api_key="sk-test", llm_provider="langchain"))
     assert isinstance(direct, LLMClient)
     assert isinstance(unified, LangChainLLMClient)
 
 
 def test_default_provider_is_langchain():
     """未配置 ASDA_LLM_PROVIDER 时默认走 LangChain 统一客户端。"""
-    default = build_llm_client(Settings(llm_api_key="sk-test"))
+    default = build_llm_client(Settings(_env_file=None, llm_api_key="sk-test"))
     assert isinstance(default, LangChainLLMClient)
