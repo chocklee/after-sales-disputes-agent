@@ -32,6 +32,9 @@ make api            # 终端 B：人工工作台 API（:8000）
 
 # 6. 跑流水线演示（mock 消息 → 裁决 → 落库）
 make demo           # 终端 C：10 条消息处理，结果写入 Postgres
+
+# 7. 打开工作台
+浏览器访问 http://localhost:8000/   # 案件列表 / 详情 / 人工复核
 ```
 
 验证：
@@ -45,7 +48,10 @@ curl -X POST localhost:8000/api/v1/cases/{id}/review \
   -H "Content-Type: application/json" \
   -d '{"decision": "confirmed", "reviewer": "ops"}'
 # 邮件：浏览器打开 http://localhost:8025（Mailpit）
+# 工作台：浏览器打开 http://localhost:8000/（案件列表/详情/人工复核 UI）
 ```
+
+> ⚠️ 工作台没有案件？先确认 `make demo` 跑过（数据在 Postgres）；重跑演示前 `make reset-cases` 清空旧数据。
 
 使用 **uv**（推荐，若已安装）替代 `make install`：
 ```bash
@@ -62,8 +68,9 @@ uv sync            # 安装 workspace 全部包 + dev 组
 | `make infra` | docker compose 启动 Postgres/Redis/Mailpit |
 | `make migrate` | 应用数据库迁移（schema_migrations 记录，幂等） |
 | `make mock` | 启动 mock 服务器（:8100） |
-| `make api` | 启动人工工作台 API（:8000） |
+| `make api` | 启动人工工作台 API + 工作台 UI（:8000） |
 | `make demo` | 流水线端到端演示：mock 消息 → 裁决 → 落库 |
+| `make reset-cases` | 清空业务数据（重跑 demo 前用） |
 | `make seed-mail` | 注入测试邮件到 Mailpit |
 | `make test` | 跑测试（单元 + Postgres 集成，连不上自动 skip） |
 | `make smoke` | 端到端冒烟（需 mock 在跑） |
@@ -92,7 +99,7 @@ uv sync            # 安装 workspace 全部包 + dev 组
 │   ├── executors/     # 动作执行器：幂等键 + actions 落库 + 重试（asda_executors）
 │   ├── rag/           # 政策 RAG：embedding/入库/检索/校验/抓取（asda_rag）
 │   └── pipeline/      # LangGraph 流水线编排（asda_pipeline）
-├── apps/api/          # FastAPI 人工工作台后端
+├── apps/api/          # FastAPI 人工工作台后端 + 工作台 UI（static/）
 ├── infra/
 │   ├── docker-compose.yml          # Postgres(pgvector)/Redis/Mailpit
 │   ├── mock/mock_server.py         # 假 SP-API + 物流 + 索赔 + 库存
@@ -132,23 +139,22 @@ uv sync            # 安装 workspace 全部包 + dev 组
 
 ## 当前状态
 
-**✅ 已实现（100 测试 + ruff + mypy 全绿）**
-- 核心域：Case 模型、状态机、枚举、配置（任意 CWD 读 .env）
+**✅ 已实现（104 测试 + ruff + mypy 全绿）**
+- 核心域：Case 模型、状态机、枚举、配置（任意 CWD 读 .env）、统一日志（结构化 key=value）
 - 规则引擎：物流异常识别、决策表 R1-R6（阈值可配置）
 - 风险：加权评分、硬闸门 G1-G5、三档分流（阈值可配置）
 - LLM：LangChain 统一客户端（默认）+ OpenAI 直连备选；prompt 外部化（data/prompts）
 - 流水线：LangGraph 编排（normalize→evidence→adjudicate→risk→execute/escalate）
 - 仓储：Case/证据/动作/审计落库 Postgres，幂等去重 + 终态短路
 - 执行器：幂等键 + actions 表 + 指数退避重试（agent/human 统一）
-- 人工工作台 API：case 列表/详情/交接包/复核（confirmed/modified/rejected）
+- 人工工作台 API + **UI**：case 列表/筛选/详情/交接包/复核（confirmed/modified/rejected），浏览器访问 http://localhost:8000/
 - RAG：政策入库/检索（pgvector，marketplace/生效期过滤）+ 运营工具（模板/校验/覆盖率/变更检查/抓取草稿）
 - Mock 环境：假 SP-API/物流/索赔/库存、Mailpit 邮箱、fixtures、评估集
 
 **⏳ 待实现（可选方向）**
 1. 周报报表 API（weekly_reports 表已就绪）
-2. 前端工作台 UI
-3. 评估集回归工具（data/eval/ 已有种子数据）
-4. 真实 SP-API connector（需亚马逊开发者账号）
+2. 评估集回归工具（data/eval/ 已有种子数据）
+3. 真实 SP-API connector（需亚马逊开发者账号）
 
 ---
 
