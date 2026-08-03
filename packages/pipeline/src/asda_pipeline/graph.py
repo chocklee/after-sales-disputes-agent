@@ -107,9 +107,17 @@ class Pipeline:
 
     # ---------- LLM 工具调用轨迹（判定依据审计：页面 + 日志） ----------
 
-    def _trace_llm(self, case: Case, tool: str, summary: dict[str, Any], ms: float, ok: bool = True) -> None:
-        """记录一次 LLM/RAG 工具调用：工具名 + 依据摘要 + 耗时，落证据链并打日志。"""
+    def _trace_llm(self, case: Case, tool: str, summary: dict[str, Any], ms: float, ok: bool = True,
+                   input: Any = None, output: Any = None) -> None:
+        """记录一次 LLM/RAG 工具调用：工具名 + 依据摘要 + 完整输入/输出 + 耗时，落证据链并打日志。
+
+        input/output 是模型实际收到的内容与返回结果（UI 折叠展示、审计可回放）。
+        """
         record = {"tool": tool, "ok": ok, "ms": round(ms, 1), **summary}
+        if input is not None:
+            record["input"] = input
+        if output is not None:
+            record["output"] = output
         case.add_evidence(EvidenceType.LLM_CALL, record)
         logger.info(f"llm.trace {kv(case_id=case.id, tool=tool, ok=ok, ms=round(ms, 1))}")
 
@@ -162,9 +170,9 @@ class Pipeline:
                 t0 = time.perf_counter()
                 translated = await self.llm.translate(text)
                 self._trace_llm(case, "translate", {"chars_in": len(text), "chars_out": len(translated)},
-                                (time.perf_counter() - t0) * 1000)
+                                (time.perf_counter() - t0) * 1000, input=text, output=translated)
             except Exception:
-                self._trace_llm(case, "translate", {"chars_in": len(text), "error": "failed"}, 0, ok=False)
+                self._trace_llm(case, "translate", {"chars_in": len(text), "error": "failed"}, 0, ok=False, input=text)
                 translated = text  # 翻译失败降级用原文（裁决端可处理）
         signals = await self._extract_signals(translated, case)
         case.add_evidence(EvidenceType.SIGNAL_ANALYSIS, signals)
@@ -223,8 +231,10 @@ class Pipeline:
         cache_key = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if cache_key in _SIGNAL_CACHE:
             if case is not None:  # 缓存命中：记录轨迹（cached 标记），不再调 LLM
+                cached_signals = _SIGNAL_CACHE[cache_key]
                 self._trace_llm(case, "analyze_signals", {"text": text[:200], "cached": True,
-                                                          "signals": {k: _SIGNAL_CACHE[cache_key].get(k) for k in ("reports_lost", "address_error", "threatens_review")}}, 0)
+                                                          "signals": {k: cached_signals.get(k) for k in ("reports_lost", "address_error", "threatens_review")}}, 0,
+                               input=text, output=cached_signals)
             return _SIGNAL_CACHE[cache_key]
 
         signals = {**regex_hits, "issue_hint": ""}  # 默认（LLM 失败时降级为纯正则结果）
@@ -234,11 +244,11 @@ class Pipeline:
             if case is not None:
                 self._trace_llm(case, "analyze_signals",
                                 {"text": text[:200], "signals": {k: llm_out.get(k) for k in ("reports_lost", "address_error", "threatens_review")}},
-                                (time.perf_counter() - t0) * 1000)
+                                (time.perf_counter() - t0) * 1000, input=text, output=llm_out)
             signals = {**regex_hits, **llm_out}  # 合并：LLM 缺字段时保留正则/默认值
         except Exception:
             if case:
-                self._trace_llm(case, "analyze_signals", {"text": text[:200], "error": "failed"}, 0, ok=False)
+                self._trace_llm(case, "analyze_signals", {"text": text[:200], "error": "failed"}, 0, ok=False, input=text)
             logger.warning("signals.llm_failed fallback=regex")
         _SIGNAL_CACHE[cache_key] = signals
         return signals
@@ -278,27 +288,30 @@ class Pipeline:
                                 {"query": text[:200], "marketplace": order.get("marketplace", "amazon_us"),
                                  "category": category, "hits": len(policy_chunks),
                                  "policy_ids": [c.get("policy_id") for c in policy_chunks]},
-                                (time.perf_counter() - t0) * 1000)
+                                (time.perf_counter() - t0) * 1000,
+                                input={"query": text[:300], "marketplace": order.get("marketplace", "amazon_us"), "category": category},
+                                output=policy_chunks)
             logger.info(f"adjudicate.llm {kv(case_id=case.id, rag_hits=len(policy_chunks), marketplace=order.get('marketplace', 'amazon_us'))}")
             t0 = time.perf_counter()
-            llm_result = await self.llm.adjudicate(
-                marketplace=order.get("marketplace", "amazon_us"),
-                buyer_message_en=text,
-                order_summary={
+            adjudicate_input = {
+                "marketplace": order.get("marketplace", "amazon_us"),
+                "buyer_message_en": text,
+                "order_summary": {
                     "amount_total": order.get("amount_total"),
                     "currency": order.get("currency"),
                     "purchased_at": order.get("purchased_at"),
                     "items": order.get("items", []),
                 },
-                logistics_summary={
+                "logistics_summary": {
                     "delivered": bundle.logistics.delivered if bundle.logistics else None,
                     "anomalies": [a.type for a in bundle.logistics.anomalies] if bundle.logistics else [],
                     "time_in_transit_days": bundle.logistics.time_in_transit_days if bundle.logistics else None,
                 },
-                image_analyses=[i.model_dump() for i in bundle.images],
-                policy_chunks=policy_chunks,
-                auto_refund_limit=self.settings.auto_refund_limit,
-            )
+                "image_analyses": [i.model_dump() for i in bundle.images],
+                "policy_chunks": policy_chunks,
+                "auto_refund_limit": self.settings.auto_refund_limit,
+            }
+            llm_result = await self.llm.adjudicate(**adjudicate_input)
             verdict = Verdict.model_validate(llm_result)
             self._trace_llm(case, "adjudicate",
                             {"marketplace": order.get("marketplace", "amazon_us"),
@@ -306,7 +319,8 @@ class Pipeline:
                              "issue": verdict.issue_type.value, "liability": verdict.liability.value,
                              "action": verdict.suggested_action, "confidence": verdict.confidence,
                              "citations": [c.policy_id for c in verdict.policy_citations]},
-                            (time.perf_counter() - t0) * 1000)
+                            (time.perf_counter() - t0) * 1000,
+                            input=adjudicate_input, output=verdict.model_dump())
 
         case.verdict = verdict
         case.issue_type = verdict.issue_type

@@ -21,6 +21,51 @@ const LIABILITY_LABEL = {
 const GATE_LABEL = {
   G1: "金额超限", G2: "买家风险", G3: "证据不足", G4: "依据/置信不足", G5: "SKU 清单",
 };
+const IO_KEY_LABEL = {
+  marketplace: "站点", buyer_message_en: "买家消息", order_summary: "订单摘要",
+  logistics_summary: "物流摘要", image_analyses: "图片分析", policy_chunks: "政策条款",
+  auto_refund_limit: "自动退款上限", query: "检索词", category: "类目", hits: "命中数",
+  amount_total: "订单金额", currency: "币种", purchased_at: "购买时间", items: "商品",
+  delivered: "已签收", anomalies: "物流异常", time_in_transit_days: "运输天数",
+  issue_type: "问题类型", liability: "责任归属", suggested_action: "建议动作",
+  confidence: "置信度", needs_human: "需人工", reason_en: "理由(EN)", reason_zh: "理由(中)",
+  policy_id: "政策ID", relevance: "相关性", content: "原文", score: "相似度",
+  sku: "SKU", title: "商品", quantity: "数量", unit_price: "单价", category_label: "类目",
+  has_damage: "破损", damage_type: "破损类型", damage_severity: "严重度", summary_en: "摘要",
+  policy_citations: "政策引用", source: "来源", cached: "缓存命中",
+  reports_lost: "声称未收到", address_error: "地址错误", threatens_review: "威胁差评/投诉",
+  issue_hint: "问题概括",
+};
+
+function ioValue(key, v) {
+  // 枚举值中文化（未知值原样返回）
+  if (key === "issue_type") return ISSUE_LABEL[v] || v;
+  if (key === "liability") return LIABILITY_LABEL[v] || v;
+  if (key === "suggested_action") return ACTION_LABEL[v] || v;
+  if (key === "source") return v === "rule" ? "规则引擎" : v === "llm" ? "LLM 裁决" : v;
+  if (key === "has_damage" || key === "delivered" || key === "needs_human") return v ? "是" : "否";
+  return v;
+}
+
+function fmtKV(obj, depth = 0) {
+  // 模型输入/输出可读渲染：key: value 行 + 嵌套缩进（不裸 JSON）
+  if (obj == null) return '<span class="muted">—</span>';
+  if (typeof obj === "string") return `<span class="io-text">${esc(obj)}</span>`;
+  if (typeof obj !== "object") return esc(String(obj));
+  const pad = `padding-left:${Math.min(depth * 14, 56)}px`;
+  if (Array.isArray(obj)) {
+    return obj.map((x, i) =>
+      `<div class="io-line" style="${pad}"><span class="muted">#${i + 1}</span> ${typeof x === "object" ? fmtKV(x, depth + 1) : esc(String(ioValue("", x)))}</div>`
+    ).join("");
+  }
+  return Object.entries(obj).map(([k, v]) => {
+    const label = IO_KEY_LABEL[k] || k;
+    if (typeof v === "object" && v !== null) {
+      return `<div class="io-line" style="${pad}"><span class="k">${esc(label)}</span></div>${fmtKV(v, depth + 1)}`;
+    }
+    return `<div class="io-line" style="${pad}"><span class="k">${esc(label)}</span><span>${esc(String(ioValue(k, v ?? "")))}</span></div>`;
+  }).join("");
+}
 
 /* ---------- 证据链可读渲染 ---------- */
 const EVIDENCE_LABEL = {
@@ -164,9 +209,15 @@ function renderEvidenceList(evidence) {
           basis = `${p.chars_in ?? "—"} 字符 → ${p.chars_out ?? "—"} 字符`;
         }
         if (p.error) basis += ` · 错误：${esc(p.error)}`;
+        // 模型完整输入/输出（默认折叠，可回放审计）
+        const ioBlock = (p.input !== undefined || p.output !== undefined)
+          ? `<div class="io">
+              ${p.input !== undefined ? `<details class="ev-raw"><summary>模型输入</summary><div class="io-box">${fmtKV(p.input)}</div></details>` : ""}
+              ${p.output !== undefined ? `<details class="ev-raw"><summary>模型输出</summary><div class="io-box">${fmtKV(p.output)}</div></details>` : ""}
+            </div>` : "";
         return evSection(`${head}<div class="ev-line">${okBadge}
           <span class="ev-title">${esc(tool)}</span><span class="muted">${ms}</span></div>
-          ${basis ? `<div class="muted">${basis}</div>` : ""}`, raw);
+          ${basis ? `<div class="muted">${basis}</div>` : ""}${ioBlock}`, raw);
       }
 
       case "policy_citation": {

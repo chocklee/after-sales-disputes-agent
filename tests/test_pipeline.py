@@ -198,6 +198,12 @@ def test_llm_trace_recorded_in_evidence():
     assert adj["ok"] is True
     assert adj["ms"] >= 0
     assert adj["issue"] == "other" and adj["liability"] == "undetermined"  # 依据=裁决结论
+    # 模型完整输入/输出已记录（UI 折叠展示）
+    assert adj["input"]["buyer_message_en"].startswith("The item is okay")
+    assert adj["output"]["issue_type"] == "other" and adj["output"]["source"] == "llm"
+    sig = next(e.payload for e in calls if e.payload["tool"] == "analyze_signals")
+    assert sig["input"].startswith("The item is okay")  # 输入=消息全文
+    assert isinstance(sig["output"], dict) and "reports_lost" in sig["output"]
 
 
 def test_llm_trace_absent_when_rules_hit():

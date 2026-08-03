@@ -256,3 +256,15 @@ body {
   white-space: pre-wrap; word-break: break-word;
   max-height: 260px; overflow: auto;
 }
+
+/* ---------- 模型输入/输出（llm_call 折叠区） ---------- */
+.io { margin-top: 4px; }
+.io-box {
+  margin-top: 4px; padding: 8px 10px; background: var(--bg);
+  border: 1px solid var(--border); border-radius: 6px;
+  font-size: 12px; line-height: 1.7;
+  max-height: 300px; overflow: auto;
+}
+.io-line { display: flex; gap: 8px; align-items: baseline; padding: 1px 0; }
+.io-line .k { color: var(--text-2); font-size: 12px; min-width: 76px; flex-shrink: 0; }
+.io-text { white-space: pre-wrap; word-break: break-word; }
