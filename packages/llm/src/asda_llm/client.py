@@ -229,8 +229,8 @@ def sha256_cache_key(*parts: str) -> str:
 def build_llm_client(settings: Settings) -> Any:
     """按 ASDA_LLM_PROVIDER 选择客户端实现：
 
-    - openai（默认）：OpenAI 兼容直连（LLMClient），轻量
-    - langchain：LangChain 统一客户端（LangChainLLMClient），支持结构化输出绑定 + 原生 Anthropic/Gemini
+    - langchain（默认）：LangChain 统一客户端（LangChainLLMClient），结构化输出绑定 + 原生 Anthropic/Gemini
+    - openai：OpenAI 兼容直连（LLMClient），轻量（兼容端不支持 function calling 时可选）
     """
     if settings.llm_provider == "langchain":
         from asda_llm.langchain_client import LangChainLLMClient

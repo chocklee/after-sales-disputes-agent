@@ -68,8 +68,14 @@ def test_langchain_client_constructs_with_base_url():
 
 
 def test_build_llm_client_switches_by_provider():
-    """ASDA_LLM_PROVIDER: openai（默认直连）| langchain（LangChain 统一客户端）。"""
+    """ASDA_LLM_PROVIDER: langchain（默认统一客户端）| openai（兼容直连）。"""
     direct = build_llm_client(Settings(llm_api_key="sk-test", llm_provider="openai"))
     unified = build_llm_client(Settings(llm_api_key="sk-test", llm_provider="langchain"))
     assert isinstance(direct, LLMClient)
     assert isinstance(unified, LangChainLLMClient)
+
+
+def test_default_provider_is_langchain():
+    """未配置 ASDA_LLM_PROVIDER 时默认走 LangChain 统一客户端。"""
+    default = build_llm_client(Settings(llm_api_key="sk-test"))
+    assert isinstance(default, LangChainLLMClient)

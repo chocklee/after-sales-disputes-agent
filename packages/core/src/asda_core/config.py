@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="ASDA_", env_file=".env", extra="ignore")
 
     # --- LLM（真实 API，用户提供 key） ---
-    llm_provider: str = "openai"  # openai | anthropic | 其他（SDK 接入点）
+    llm_provider: str = "langchain"  # langchain（默认，统一客户端）| openai（兼容直连）| 其他
     llm_api_key: str = ""
     llm_model: str = "gpt-4o"  # 主模型（裁决/翻译/抽取）
     llm_base_url: str | None = None  # OpenAI 兼容端点：DeepSeek/Qwen/GLM/Kimi/OpenRouter/本地 vLLM 等

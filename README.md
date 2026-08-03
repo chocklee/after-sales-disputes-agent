@@ -87,7 +87,10 @@ uv sync            # 安装 workspace 全部包 + dev 组
 | 变量 | 说明 |
 |---|---|
 | `ASDA_LLM_API_KEY` | LLM key（裁决/图片分析/翻译/抽取需要；不填则 LLM 相关功能报错） |
-| `ASDA_LLM_MODEL` | 多模态模型，默认 `gpt-4o` |
+| `ASDA_LLM_MODEL` | 主模型，默认 `gpt-4o` |
+| `ASDA_LLM_PROVIDER` | `langchain`（默认，LangChain 统一客户端）或 `openai`（兼容直连） |
+| `ASDA_LLM_BASE_URL` | OpenAI 兼容端点（DeepSeek/Qwen/GLM/Kimi/本地 vLLM 等）；留空 = OpenAI 官方 |
+| `ASDA_LLM_VISION_MODEL` | 图片分析专用视觉模型（主模型无视觉时配）；留空 = 用主模型 |
 | `ASDA_MOCK_BASE_URL` | mock 服务器地址，默认 `http://localhost:8100` |
 
 风控阈值（退款上限、破损窗口、A2Z 时限）也可在 `.env` 覆盖，见 `.env.example`。
