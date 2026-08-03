@@ -3,7 +3,7 @@
 
 VENV := .venv/bin
 
-.PHONY: install infra mock seed-mail test smoke env lint
+.PHONY: install infra mock seed-mail test smoke env lint migrate
 
 ## 安装依赖（venv + 全部包 editable 安装 + 开发工具）
 install:
@@ -33,6 +33,10 @@ smoke:
 ## 从模板生成 .env（已有则不覆盖）
 env:
 	cp -n .env.example .env || true
+
+## 应用数据库迁移（需先 make infra）
+migrate:
+	$(VENV)/python scripts/migrate.py
 
 ## Lint + 类型检查
 lint:

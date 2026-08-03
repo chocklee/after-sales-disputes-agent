@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     mock_email_imap: str = "localhost"
     mock_email_port: int = 1143
 
+    # --- 数据库 ---
+    database_url: str = "postgresql+asyncpg://asda:asda_dev@localhost:5432/asda"  # docker compose 默认
+
     # --- 风控阈值（stores.config 可每店覆盖；此处为全局默认） ---
     auto_refund_limit: float = 100.0
     daily_refund_limit: float = 2000.0

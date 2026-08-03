@@ -37,6 +37,7 @@ class Verdict(BaseModel):
 class EvidenceItem(BaseModel):
     """证据链条目：判定只认 evidence 表里的东西。"""
 
+    id: UUID = Field(default_factory=uuid4)
     evidence_type: EvidenceType
     payload: dict[str, Any]
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

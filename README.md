@@ -47,9 +47,10 @@ uv sync            # 安装 workspace 全部包 + dev 组
 |---|---|
 | `make install` | 创建 venv 并安装全部包 + 开发工具 |
 | `make infra` | docker compose 启动 Postgres/Redis/Mailpit |
+| `make migrate` | 应用数据库迁移（schema_migrations 记录，幂等） |
 | `make mock` | 启动 mock 服务器（:8100） |
 | `make seed-mail` | 注入测试邮件到 Mailpit |
-| `make test` | 跑核心测试（状态机/规则引擎/风险评分） |
+| `make test` | 跑测试（单元 + Postgres 集成，连不上自动 skip） |
 | `make smoke` | 端到端冒烟（需 mock 在跑） |
 | `make env` | 从模板生成 `.env` |
 | `make lint` | ruff + mypy |

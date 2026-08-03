@@ -1,5 +1,8 @@
 -- 0001_init.sql — 初始迁移（IMPLEMENTATION.md §4 数据模型）
--- 执行方式：Alembic（正式）或 psql -f（开发快速验证）
+-- 执行方式：asda_repo.apply_migrations（自动记录 schema_migrations）或 psql -f
+
+-- 向量检索扩展（policy_chunks.embedding 依赖；pgvector/pgvector 镜像已内置）
+CREATE EXTENSION IF NOT EXISTS vector;
 
 -- ---------- 店铺与买家 ----------
 
@@ -72,26 +75,23 @@ CREATE TABLE tracking_events (
 CREATE INDEX idx_tracking_shipment_time ON tracking_events (shipment_id, occurred_at);
 
 -- ---------- Case 与证据（核心） ----------
-
-CREATE TYPE case_status AS ENUM (
-  'open', 'evidence_collecting', 'adjudicating',
-  'auto_executing', 'awaiting_human', 'closed', 'escalated'
-);
-CREATE TYPE risk_band AS ENUM ('green', 'yellow', 'red');
+-- 注：status/risk_band 用 TEXT 而非 PG ENUM——应用层 StrEnum 已保证合法值，
+-- TEXT 便于 ORM 映射与后续枚举演进（PG ENUM 变更需 ALTER TYPE）
 
 CREATE TABLE cases (
   id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   case_no       TEXT NOT NULL UNIQUE,          -- 如 'US-20250610-000123'
-  store_id      UUID NOT NULL REFERENCES stores(id),
+  store_id      TEXT NOT NULL,                 -- 店铺代码（如 'us-main'；业务标识，与 stores.code 对应）
   channel       VARCHAR(32) NOT NULL,          -- email|buyer_message|return_request|a2z_claim
   channel_ref   TEXT NOT NULL,                 -- 邮件UID/索赔号/退货号（幂等去重键：store+channel+ref）
+  order_number  TEXT,                          -- 平台订单号（如 113-1234567-8901234）
   order_id      UUID REFERENCES orders(id),
   customer_id   UUID REFERENCES customers(id),
   issue_type    VARCHAR(32),                   -- lost|damaged|quality|not_as_described|wrong_item|other
   liability     VARCHAR(16),                   -- buyer|seller|carrier|undetermined
-  status        case_status NOT NULL DEFAULT 'open',
+  status        TEXT NOT NULL DEFAULT 'open',
   risk_score    NUMERIC(5,3),
-  risk_band     risk_band,
+  risk_band     TEXT,
   verdict       JSONB,                         -- 裁决器完整输出
   handoff       JSONB,                         -- 交接包
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
