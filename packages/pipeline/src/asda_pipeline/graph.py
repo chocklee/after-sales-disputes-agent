@@ -65,11 +65,13 @@ class Pipeline:
         settings: Settings | None = None,
         repo: Any = None,  # CaseRepository | None（延迟 import 避免硬依赖）
         executor: Any = None,  # Executor | None；None = 内存动作仓库（测试/演示）
+        rag: Any = None,  # PolicyRetriever | None；None = LLM 裁决不附带政策条款
     ) -> None:
         self.ports = ports
         self.llm = llm
         self.settings = settings or get_settings()
         self.repo = repo
+        self.rag = rag
         self._templates = TemplateStore(self.settings.templates_dir)
         # 统一执行器：幂等键 + actions 落库 + 重试（无 repo 时用内存动作仓库）
         self.executor = executor or Executor(ports=ports, action_repo=MemoryActionRepository(), templates=self._templates)
@@ -171,6 +173,16 @@ class Pipeline:
 
         if verdict is None:  # 规则未命中 → LLM 裁决器（无政策引用 → needs_human）
             order = bundle.order or {}
+            # RAG 政策检索：按站点/类目检索当前生效条款（无检索器时传空 → 模型无引用即转人工）
+            policy_chunks: list[dict[str, str]] = []
+            if self.rag is not None:
+                items = order.get("items") or []
+                category = items[0].get("category") if items else None
+                policy_chunks = await self.rag.retrieve(
+                    text[:300],
+                    marketplace=order.get("marketplace", "amazon_us"),
+                    category=category,
+                )
             llm_result = await self.llm.adjudicate(
                 marketplace=order.get("marketplace", "amazon_us"),
                 buyer_message_en=text,
@@ -186,7 +198,7 @@ class Pipeline:
                     "time_in_transit_days": bundle.logistics.time_in_transit_days if bundle.logistics else None,
                 },
                 image_analyses=[i.model_dump() for i in bundle.images],
-                policy_chunks=[],
+                policy_chunks=policy_chunks,
                 auto_refund_limit=self.settings.auto_refund_limit,
             )
             verdict = Verdict.model_validate(llm_result)

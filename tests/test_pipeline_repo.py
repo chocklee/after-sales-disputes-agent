@@ -155,3 +155,31 @@ def test_high_risk_awaiting_human_persisted(repo: CaseRepository, loop):
     assert db_case.handoff.get("suggested_action") in ("replacement", "escalate")
     # 未执行任何自动动作（无 refund/replacement 调用）
     assert ports.calls == []
+
+
+def test_rule_miss_with_rag_passes_policy_chunks(repo: CaseRepository, loop, engine):
+    """RAG 接入：规则未命中 → LLM 裁决器收到检索到的政策条款（非空）。"""
+    from asda_rag import EmbeddingClient, PolicyRetriever, ingest_policies, load_policies_file
+    from asda_repo import create_session_factory as _csf
+
+    sf = _csf(engine)
+    embedder = EmbeddingClient(Settings(_env_file=None))
+    run(loop, ingest_policies(sf, load_policies_file("data/fixtures/policies.json"), embedder))
+    rag = PolicyRetriever(sf, embedder)
+
+    ports = FakePorts()
+    llm = FakeLLM()
+    pipeline = Pipeline(ports=ports, llm=llm, settings=_settings(), repo=repo, rag=rag)
+    # 规则未命中场景：消息用政策内容（hash 向量检索可命中），规则层无关键词命中
+    policy_text = load_policies_file("data/fixtures/policies.json")[0]["content"]
+    state = run(
+        loop,
+        pipeline.run(
+            make_event(text=policy_text, order_hint="113-1234567-8901234")
+        ),
+    )
+    assert state["verdict"].source == "llm"
+    assert llm.last_adjudicate_kwargs is not None
+    chunks = llm.last_adjudicate_kwargs.get("policy_chunks", [])
+    assert len(chunks) >= 1
+    assert all({"policy_id", "content", "score"} <= set(c) for c in chunks)

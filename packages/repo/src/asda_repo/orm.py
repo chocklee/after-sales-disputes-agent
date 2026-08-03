@@ -6,11 +6,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -109,3 +110,33 @@ class HumanReviewORM(Base):
     modified_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     reviewer: Mapped[str | None] = mapped_column(String, nullable=True)
     reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PolicyDocumentORM(Base):
+    """政策文档（RAG 知识库）：按 marketplace/类目/版本隔离。"""
+
+    __tablename__ = "policy_documents"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    policy_id: Mapped[str] = mapped_column(String, unique=True)  # 业务键：判定引用用
+    marketplace: Mapped[str] = mapped_column(String)
+    doc_type: Mapped[str] = mapped_column(String)
+    category: Mapped[str | None] = mapped_column(String, nullable=True)
+    version: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text)
+    effective_from: Mapped[date] = mapped_column(Date)
+    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class PolicyChunkORM(Base):
+    """政策条款切片 + 向量（pgvector，HNSW 索引在迁移 SQL 中）。"""
+
+    __tablename__ = "policy_chunks"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("policy_documents.id", ondelete="CASCADE"))
+    chunk_index: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[Any] = mapped_column(Vector(1536))
+
+    __table_args__ = (UniqueConstraint("document_id", "chunk_index", name="uq_policy_chunk"),)

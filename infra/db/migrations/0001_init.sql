@@ -163,14 +163,14 @@ CREATE TABLE human_reviews (
 
 CREATE TABLE policy_documents (
   id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  policy_id     TEXT NOT NULL UNIQUE,   -- 业务标识（如 amz-us-return-5.1），判定引用键
   marketplace   VARCHAR(32) NOT NULL,   -- amazon_us|amazon_de|...
   doc_type      VARCHAR(32) NOT NULL,   -- a2z_policy|return_policy|category_rule|message_policy
   category      VARCHAR(64),            -- 类目规则专用，NULL=通用
   version       INT NOT NULL,
   content       TEXT NOT NULL,
   effective_from DATE NOT NULL,
-  effective_to  DATE,
-  UNIQUE (marketplace, doc_type, category, version)
+  effective_to  DATE
 );
 
 CREATE TABLE policy_chunks (

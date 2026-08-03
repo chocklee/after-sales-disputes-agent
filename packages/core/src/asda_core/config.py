@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o"  # 主模型（裁决/翻译/抽取）
     llm_base_url: str | None = None  # OpenAI 兼容端点：DeepSeek/Qwen/GLM/Kimi/OpenRouter/本地 vLLM 等
     llm_vision_model: str | None = None  # 图片分析专用视觉模型（如主模型无视觉，如 DeepSeek）；空则用主模型
+    llm_embedding_model: str = "text-embedding-3-small"  # RAG 政策向量化模型（OpenAI 兼容 embeddings）
     prompts_dir: Path = Path("data/prompts")  # system prompt 模板目录（adjudicate/image_analysis/extract_order/translate.md）
     templates_dir: Path = Path("data/templates")  # 通知邮件模板目录（refund/replacement/reject/investigate.md）
 

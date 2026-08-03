@@ -38,6 +38,10 @@ env:
 api:
 	$(VENV)/python -m uvicorn asda_api.main:app --port 8000
 
+## 政策入库（RAG，需先 make infra + make migrate）
+ingest-policies:
+	$(VENV)/python scripts/ingest_policies.py
+
 ## 应用数据库迁移（需先 make infra）
 migrate:
 	$(VENV)/python scripts/migrate.py

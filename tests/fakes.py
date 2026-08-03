@@ -58,6 +58,7 @@ class FakeLLM:
     """LLM 替身：translate 固定映射；analyze_image 按文件名；adjudicate 兜底 escalate。"""
 
     def __init__(self, translate_map: dict[str, str] | None = None) -> None:
+        self.last_adjudicate_kwargs: dict[str, Any] | None = None
         self.translate_map = translate_map or {
             "Ich habe meine Bestellung 113-4455667-8901234 immer noch nicht erhalten. Wo ist das Paket? Seit zwei Wochen keine Aktualisierung. Bitte erstatten oder neu senden.":
             "I still have not received my order 113-4455667-8901234. No update for two weeks. Please refund or reship.",
@@ -72,6 +73,7 @@ class FakeLLM:
 
     async def adjudicate(self, **kwargs: Any) -> Verdict:
         """规则未命中时的兜底：证据不足 → 转人工（与产品 LLM 契约一致）。"""
+        self.last_adjudicate_kwargs = kwargs  # 供测试断言（如 RAG policy_chunks 传入）
         return Verdict(
             issue_type="other",
             liability="undetermined",
