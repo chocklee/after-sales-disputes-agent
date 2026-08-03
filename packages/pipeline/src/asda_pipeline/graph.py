@@ -48,6 +48,28 @@ _SIGNAL_CACHE: dict[str, dict[str, Any]] = {}
 
 _DEFAULT_SIGNALS = {"reports_lost": False, "address_error": False, "threatens_review": False, "issue_hint": ""}
 
+# 常见英文功能词：英文消息命中率高（>35%）；无变音的外语（德语/法语/西语）命中率极低 → 需翻译
+_EN_STOPWORDS = frozenset(
+    "the a an is are was were be been being am i you he she it we they my your our "
+    "this that these those of to in on at for with from by as and or but not no "
+    "have has had do does did can could would should will shall may might please "
+    "order package item received refund return replacement shipping delivery arrive arrived "
+    "sent today yesterday help want need get got thank thanks me us him her them".split()
+)
+
+
+def _needs_translation(text: str) -> bool:
+    """是否需要翻译：非 ASCII 字符，或英文功能词占比过低（无变音外语文案也能识别）。"""
+    if not text.isascii():
+        return True
+    words = re.findall(r"[A-Za-z']+", text)
+    if not words:
+        return True
+    hits = sum(1 for w in words if w.lower() in _EN_STOPWORDS)
+    if len(words) < 8:
+        return hits == 0  # 短句：只要有英文功能词即视为英文（比例在短句上不稳定）
+    return hits / len(words) < 0.30
+
 
 def _handoff_logistics(bundle: EvidenceBundle) -> dict[str, Any] | None:
     """交接包物流摘要：carrier + 异常 + 最近轨迹事件（原始全量在 TRACKING_EVENTS 证据）。"""
@@ -165,7 +187,7 @@ class Pipeline:
 
         # 翻译（真实实现带 sha256 缓存）→ 意图信号（正则快路径，未命中才调 LLM）
         translated = text
-        if text and not text.isascii():
+        if text and _needs_translation(text):
             try:
                 t0 = time.perf_counter()
                 translated = await self.llm.translate(text)

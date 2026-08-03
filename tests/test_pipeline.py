@@ -282,3 +282,15 @@ def test_policy_citation_includes_full_text():
     # 证据链 payload 也带原文
     cit = next(e for e in state["case"].evidence if e.evidence_type == EvidenceType.POLICY_CITATION)
     assert cit.payload["content"].startswith("If the carrier shows delivered")
+
+
+def test_needs_translation_detects_foreign_language():
+    """翻译检测：非 ASCII 或英文功能词占比低 → 需翻译；英文消息不误伤。"""
+    from asda_pipeline.graph import _needs_translation
+    assert _needs_translation("Ich habe meine Bestellung immer noch nicht erhalten. Wo ist das Paket?")
+    assert _needs_translation("Bonjour, je n'ai jamais recu mon colis. C'est scandaleux!")
+    assert _needs_translation("Hola, no he recibido mi pedido todavía.")
+    assert _needs_translation("¿Dónde está mi paquete?")  # 非 ASCII
+    assert not _needs_translation("I received the package yesterday, thank you so much!")
+    assert not _needs_translation("The item is broken, please send a replacement as soon as possible.")
+    assert not _needs_translation("Tracking says delivered on June 1 but I never received it.")
