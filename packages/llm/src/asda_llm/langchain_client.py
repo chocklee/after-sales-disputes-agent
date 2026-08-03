@@ -105,6 +105,9 @@ class LangChainLLMClient:
         )
         if not isinstance(result, Verdict):
             raise LLMError(f"裁决结构化输出类型异常: {type(result)}")
+        # source 不由模型决定：结构化输出会把 Verdict.source 暴露给 LLM（可能填 rule），
+        # 本方法即 LLM 裁决，强制标记来源，避免"LLM 判定显示成规则引擎"。
+        result.source = "llm"
         return result
 
     # ---------- 图片分析 ----------
