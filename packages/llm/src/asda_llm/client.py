@@ -224,3 +224,16 @@ class LLMClient:
 def sha256_cache_key(*parts: str) -> str:
     """内容缓存键（翻译/图片分析按内容去重，IMPLEMENTATION.md §8.4）。"""
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
+
+
+def build_llm_client(settings: Settings) -> Any:
+    """按 ASDA_LLM_PROVIDER 选择客户端实现：
+
+    - openai（默认）：OpenAI 兼容直连（LLMClient），轻量
+    - langchain：LangChain 统一客户端（LangChainLLMClient），支持结构化输出绑定 + 原生 Anthropic/Gemini
+    """
+    if settings.llm_provider == "langchain":
+        from asda_llm.langchain_client import LangChainLLMClient
+
+        return LangChainLLMClient(settings)
+    return LLMClient(settings)

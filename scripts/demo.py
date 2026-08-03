@@ -16,7 +16,7 @@ from typing import Any
 from asda_connectors import MockSpApiConnector
 from asda_core.config import get_settings
 from asda_core.models import Verdict
-from asda_llm import LLMClient
+from asda_llm import build_llm_client
 from asda_pipeline import Pipeline
 
 
@@ -56,8 +56,8 @@ async def main() -> int:
     settings = get_settings()
     ports = MockSpApiConnector(base_url=settings.mock_base_url)
     try:
-        llm = LLMClient(settings)
-        print("LLM: 真实客户端（已配置 key）")
+        llm = build_llm_client(settings)
+        print(f"LLM: {settings.llm_provider} 客户端（已配置 key）")
     except Exception:
         llm = MinimalStubLLM()
         print("LLM: 演示 stub（未配置 ASDA_LLM_API_KEY）")
