@@ -446,7 +446,18 @@ function renderDetail(c) {
 
     <div class="section">
       <h2>交接包（转人工上下文）</h2>
-      <div class="kv-row"><div class="k">摘要</div><div class="v">${esc(h.summary_zh || "—")}</div></div>
+      <div class="kv-row"><div class="k">摘要</div>
+        <div class="v">
+          <div class="handoff-flags">
+            ${badge("blue", CHANNEL_LABEL[c.channel] || c.channel)}
+            <span class="badge">订单 ${esc(c.order_number || "未知")}</span>
+            ${c.issue_type ? badge("blue", ISSUE_LABEL[c.issue_type] || c.issue_type) : ""}
+            ${c.liability ? badge(c.liability === "undetermined" ? "red" : "green", LIABILITY_LABEL[c.liability] || c.liability) : ""}
+            ${h.suggested_action ? badge("green", ACTION_LABEL[h.suggested_action] || h.suggested_action) : ""}
+          </div>
+          ${h.summary_zh ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(h.summary_zh)}</div>` : ""}
+        </div>
+      </div>
       <div class="kv-row"><div class="k">建议动作</div><div class="v">${esc(ACTION_LABEL[h.suggested_action] || h.suggested_action || "—")}</div></div>
       <div class="kv-row"><div class="k">建议金额</div><div class="v">${h.suggested_amount != null ? h.suggested_amount : "—"}</div></div>
       <div class="kv-row"><div class="k">补发 SKU</div><div class="v">${esc(h.suggested_sku || "—")}</div></div>

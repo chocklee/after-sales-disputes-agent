@@ -48,6 +48,11 @@ _SIGNAL_CACHE: dict[str, dict[str, Any]] = {}
 
 _DEFAULT_SIGNALS = {"reports_lost": False, "address_error": False, "threatens_review": False, "issue_hint": ""}
 
+# 交接包摘要中文化（枚举 → 中文；与前端标签保持一致）
+_HANDOFF_CHANNEL_ZH = {"buyer_message": "站内信", "email": "邮件", "return_request": "退货申请", "a2z_claim": "A2Z 索赔"}
+_HANDOFF_LIABILITY_ZH = {"buyer": "买家", "seller": "卖家", "carrier": "物流", "undetermined": "无法判定"}
+_HANDOFF_ACTION_ZH = {"refund": "退款", "replacement": "补发", "reject": "拒绝", "investigate": "调查", "escalate": "转人工"}
+
 # 常见英文功能词：英文消息命中率高（>35%）；无变音的外语（德语/法语/西语）命中率极低 → 需翻译
 _EN_STOPWORDS = frozenset(
     "the a an is are was were be been being am i you he she it we they my your our "
@@ -456,10 +461,10 @@ class Pipeline:
             case.transition(CaseStatus.AWAITING_HUMAN)
 
         handoff = {
-            "summary_zh": f"{case.channel.value} 事件 #{case.channel_ref}，"
+            "summary_zh": f"{_HANDOFF_CHANNEL_ZH.get(case.channel.value, case.channel.value)} #{case.channel_ref}，"
                           f"订单 {case.order_number or '未知'}，"
-                          f"判定 {verdict.liability.value if verdict else 'undetermined'}，"
-                          f"建议动作 {verdict.suggested_action if verdict else 'escalate'}",
+                          f"判定 {_HANDOFF_LIABILITY_ZH.get(verdict.liability.value, verdict.liability.value) if verdict else '无法判定'}，"
+                          f"建议动作 {_HANDOFF_ACTION_ZH.get(verdict.suggested_action, verdict.suggested_action) if verdict else '转人工'}",
             "suggested_liability": verdict.liability.value if verdict else "undetermined",
             "suggested_action": ("refund" if error == "replacement_failed"
                                  else (verdict.suggested_action if verdict else "escalate")),
