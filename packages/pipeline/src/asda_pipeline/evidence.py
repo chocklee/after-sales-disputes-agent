@@ -26,6 +26,7 @@ class EvidenceBundle(BaseModel):
 
     order: dict[str, Any] | None = None
     logistics: LogisticsAnalysis | None = None
+    tracking: dict[str, Any] | None = None  # 原始轨迹（carrier + events 全量），供审计/交接包
     images: list[ImageAnalysis] = Field(default_factory=list)
     messages: list[dict[str, Any]] = Field(default_factory=list)
     buyer_profile: dict[str, Any] | None = None

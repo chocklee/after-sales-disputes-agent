@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from asda_core.config import get_settings
-from asda_core.enums import CaseStatus, RiskBand
+from asda_core.enums import CaseStatus, EvidenceType, RiskBand
 from asda_pipeline import Pipeline
 
 from tests.fakes import FakeLLM, FakePorts, make_event
@@ -83,6 +83,17 @@ def test_delivered_but_claimed_lost_yellow():
     assert state["band"] == RiskBand.YELLOW
     assert state["verdict"].liability.value == "buyer"
     assert ports.calls == []
+    # 证据链：原始轨迹全量（可回放）+ 物流分析结论都要有
+    evidence_types = {e.evidence_type for e in state["case"].evidence}
+    assert EvidenceType.TRACKING_EVENTS in evidence_types
+    assert EvidenceType.LOGISTICS_EVENT in evidence_types
+    tracking_ev = next(e for e in state["case"].evidence if e.evidence_type == EvidenceType.TRACKING_EVENTS)
+    assert tracking_ev.payload["carrier"] == "USPS"
+    assert len(tracking_ev.payload["events"]) >= 2  # 轨迹事件全量，非摘要
+    # 交接包带物流摘要（人工快速决策），轨迹明细在证据链里
+    assert state["handoff"]["logistics"]["carrier"] == "USPS"
+    assert state["handoff"]["logistics"]["delivered"] is True
+    assert "delivered_but_claimed_lost" in state["handoff"]["logistics"]["anomalies"]
 
 
 def test_no_order_escalated_with_handoff():

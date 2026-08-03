@@ -48,6 +48,24 @@ _SIGNAL_CACHE: dict[str, dict[str, Any]] = {}
 _DEFAULT_SIGNALS = {"reports_lost": False, "address_error": False, "threatens_review": False, "issue_hint": ""}
 
 
+def _handoff_logistics(bundle: EvidenceBundle) -> dict[str, Any] | None:
+    """交接包物流摘要：carrier + 异常 + 最近轨迹事件（原始全量在 TRACKING_EVENTS 证据）。"""
+    tracking = bundle.tracking
+    if tracking is None:
+        return None
+    events = tracking.get("events") or []
+    return {
+        "carrier": tracking.get("carrier"),
+        "delivered": bundle.logistics.delivered if bundle.logistics else None,
+        "anomalies": [a.type for a in bundle.logistics.anomalies] if bundle.logistics else [],
+        "event_count": len(events),
+        "recent_events": [
+            {"type": e.get("event_type"), "at": e.get("occurred_at"), "location": e.get("location")}
+            for e in events[-3:]
+        ],
+    }
+
+
 class PipelineState(TypedDict, total=False):
     event: dict[str, Any]
     case: Case
@@ -159,11 +177,15 @@ class Pipeline:
         bundle = EvidenceBundle(
             order=order,
             logistics=logistics,
+            tracking=tracking,
             messages=[{**event, "translated_text": translated}],
             buyer_profile=event.get("buyer"),
             signals=signals,
         )
         case.add_evidence(EvidenceType.ORDER_SNAPSHOT, order)
+        # 原始轨迹全量落证据链（审计/人工复核可回放，与订单快照同理：存输入不只存结论）
+        if tracking is not None:
+            case.add_evidence(EvidenceType.TRACKING_EVENTS, tracking)
         if logistics is not None:
             case.add_evidence(EvidenceType.LOGISTICS_EVENT, logistics.model_dump())
         anomalies = [a.type for a in logistics.anomalies] if logistics else []
@@ -365,6 +387,8 @@ class Pipeline:
             "suggested_sku": (state["bundle"].order.get("items") or [{}])[0].get("sku") if state.get("bundle") and state["bundle"].order else None,
             "confidence": verdict.confidence if verdict else 0.0,
             "risk_flags": state.get("gates", []),
+            # 物流摘要：轨迹事件全量在证据链（TRACKING_EVENTS），这里带精简版供快速决策
+            "logistics": _handoff_logistics(state["bundle"]) if state.get("bundle") else None,
             "error": error,
         }
         case.handoff = handoff

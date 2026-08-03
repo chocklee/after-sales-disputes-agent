@@ -62,6 +62,7 @@ class ActionStatus(StrEnum):
 
 class EvidenceType(StrEnum):
     LOGISTICS_EVENT = "logistics_event"
+    TRACKING_EVENTS = "tracking_events"  # 原始轨迹事件全量（审计/人工复核可回放）
     IMAGE_ANALYSIS = "image_analysis"
     POLICY_CITATION = "policy_citation"
     MESSAGE_TEXT = "message_text"
