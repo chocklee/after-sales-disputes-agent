@@ -23,6 +23,8 @@ def main() -> int:
         ("LLM 模型", s.llm_model),
         ("LLM base_url", s.llm_base_url or "（OpenAI 官方）"),
         ("LLM 视觉模型", s.llm_vision_model or "（用主模型）"),
+        ("LLM embedding 模型", s.llm_embedding_model),
+        ("LLM embedding 端点", s.llm_embedding_base_url or f"（用主端点 {s.llm_base_url or 'OpenAI 官方'}）"),
         ("LLM API key", _mask(s.llm_api_key)),
         ("prompts 目录", str(s.prompts_dir)),
         ("templates 目录", str(s.templates_dir)),
