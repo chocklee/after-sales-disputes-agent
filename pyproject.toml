@@ -9,11 +9,11 @@ members = ["packages/*"]
 
 [dependency-groups]
 dev = [
-    "pytest>=8",
-    "ruff>=0.5",
-    "mypy>=1.10",
-    "fastapi>=0.111",
-    "uvicorn>=0.30",
+    "pytest>=9.1.1",
+    "ruff>=0.16.1",
+    "mypy>=2.3.0",
+    "fastapi>=0.141.1",
+    "uvicorn>=0.52.1",
 ]
 
 [tool.pytest.ini_options]

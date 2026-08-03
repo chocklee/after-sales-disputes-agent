@@ -5,7 +5,7 @@ description = "真实 LLM 客户端：裁决、图片分析、翻译、实体抽
 requires-python = ">=3.11"
 dependencies = [
     "asda-core>=0.1.0",
-    "openai>=1.40",
+    "openai>=2.52.0",
 ]
 
 [build-system]

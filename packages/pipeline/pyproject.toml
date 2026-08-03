@@ -7,7 +7,7 @@ dependencies = [
     "asda-core>=0.1.0",
     "asda-rules>=0.1.0",
     "asda-risk>=0.1.0",
-    "langgraph>=0.2",
+    "langgraph>=1.2.10",
 ]
 
 [build-system]
