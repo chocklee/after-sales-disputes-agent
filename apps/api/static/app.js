@@ -99,7 +99,7 @@ function fmtKV(obj, depth = 0) {
 const EVIDENCE_LABEL = {
   message_text: "买家消息", order_snapshot: "订单快照", logistics_event: "物流分析",
   tracking_events: "物流轨迹", image_analysis: "图片分析", policy_citation: "政策引用",
-  signal_analysis: "意图信号",
+  signal_analysis: "意图信号", llm_call: "LLM 调用",
 };
 const TRACK_EVENT_LABEL = {
   picked_up: "已揽收", in_transit: "运输中", out_for_delivery: "派送中",
@@ -130,11 +130,19 @@ function evSection(inner, raw) {
 }
 
 function renderEvidenceList(evidence) {
-  return (evidence || []).map((e) => {
+  const list = evidence || [];
+  // 意图信号抽取的调用详情（llm_call）合并进"意图信号"卡片，不再单独展示
+  const sigCalls = list.filter((e) => e.evidence_type === "llm_call" && e.payload.tool === "analyze_signals");
+
+  return list.map((e) => {
     const p = e.payload || {};
     const raw = JSON.stringify(p, null, 1);
     const head = `<div class="ev-head"><span class="e-type">${esc(EVIDENCE_LABEL[e.evidence_type] || e.evidence_type)}</span>
       <span class="muted">${fmtTime(e.created_at)}</span></div>`;
+
+    if (e.evidence_type === "llm_call" && p.tool === "analyze_signals") {
+      return "";  // 已合并进 signal_analysis 卡片
+    }
 
     switch (e.evidence_type) {
       case "message_text":
@@ -146,7 +154,17 @@ function renderEvidenceList(evidence) {
           `<span class="sig ${p[k] ? "on" : "off"}">${p[k] ? "●" : "○"} ${label}</span>`
         ).join(" ");
         const hint = p.issue_hint ? `<div class="muted">问题概括：${esc(p.issue_hint)}</div>` : "";
-        return evSection(`${head}<div class="ev-signals">${signals}</div>${hint}`, raw);
+        // 信号来源 + LLM 调用详情（正则命中无调用记录）
+        const call = sigCalls[0];
+        const src = call
+          ? `<span class="muted">信号来源：LLM 语义分析${call.payload.cached ? "（缓存命中）" : ""} · ${call.payload.ms}ms</span>`
+          : `<span class="muted">信号来源：规则匹配</span>`;
+        const llmDetail = call ? `<details class="ev-raw"><summary>LLM 调用详情</summary>
+          <div class="io-box">
+            ${call.payload.input !== undefined ? `<div class="io-sub">模型输入</div>${fmtKV(call.payload.input)}` : ""}
+            ${call.payload.output !== undefined ? `<div class="io-sub">模型输出</div>${fmtKV(call.payload.output)}` : ""}
+          </div></details>` : "";
+        return evSection(`${head}<div class="ev-signals">${signals}</div>${hint}${src}${llmDetail}`, raw);
       }
 
       case "order_snapshot": {

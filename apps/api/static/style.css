@@ -281,3 +281,10 @@ body {
 .io-tbl thead th { background: var(--gray-bg); color: var(--text-2); font-weight: 600; }
 .io-kv th { width: 110px; background: var(--gray-bg); color: var(--text-2); font-weight: 600; white-space: nowrap; }
 .tbl-text { word-break: break-word; max-width: 380px; }
+
+/* ---------- 合并卡片内的小节标题（模型输入/输出） ---------- */
+.io-sub {
+  font-size: 11px; font-weight: 600; color: var(--text-2);
+  margin: 6px 0 2px;
+}
+.io-sub:first-child { margin-top: 0; }
