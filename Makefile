@@ -3,12 +3,18 @@
 
 VENV := .venv/bin
 
-.PHONY: install infra mock seed-mail test smoke env lint migrate
+.PHONY: install infra mock seed-mail test smoke env api demo migrate env-check lint \
+        fetch-policy policy-validate policy-coverage policy-check ingest-policies
 
 ## 安装依赖（venv + 全部包 editable 安装 + 开发工具）
 install:
 	python3 -m venv .venv
-	$(VENV)/pip install -e packages/core -e packages/rules -e packages/risk -e packages/connectors -e packages/llm -e packages/pipeline fastapi uvicorn pytest ruff mypy
+	$(VENV)/pip install \
+		-e packages/core -e packages/rules -e packages/risk \
+		-e packages/connectors -e packages/llm -e packages/repo \
+		-e packages/executors -e packages/rag -e packages/pipeline \
+		-e apps/api \
+		fastapi uvicorn pytest ruff mypy
 
 ## 启动本地基础设施（Postgres/Redis/Mailpit）
 infra:
@@ -22,7 +28,7 @@ mock:
 seed-mail:
 	$(VENV)/python infra/mock/seed_mail.py
 
-## 跑核心测试（状态机/规则引擎/风险评分）
+## 跑测试（单元 + Postgres 集成，连不上自动 skip）
 test:
 	$(VENV)/python -m pytest
 
@@ -37,6 +43,18 @@ env:
 ## 启动人工工作台 API（:8000，需 make infra + make mock）
 api:
 	$(VENV)/python -m uvicorn asda_api.main:app --port 8000
+
+## 流水线端到端演示：处理 mock 消息 → 裁决 → 落库（需 make infra + make mock + make migrate）
+demo:
+	$(VENV)/python scripts/demo.py
+
+## 应用数据库迁移（需先 make infra）
+migrate:
+	$(VENV)/python scripts/migrate.py
+
+## 查看当前生效配置（密钥打码）
+env-check:
+	$(VENV)/python scripts/env_check.py
 
 ## 抓取政策页 → 待审核草稿（用法见脚本）
 fetch-policy:
@@ -58,15 +76,7 @@ policy-check:
 ingest-policies:
 	$(VENV)/python scripts/ingest_policies.py
 
-## 应用数据库迁移（需先 make infra）
-migrate:
-	$(VENV)/python scripts/migrate.py
-
-## 查看当前生效配置（密钥打码）
-env-check:
-	$(VENV)/python scripts/env_check.py
-
 ## Lint + 类型检查
 lint:
-	$(VENV)/ruff check packages tests scripts infra/mock
-	$(VENV)/mypy packages --ignore-missing-imports
+	$(VENV)/ruff check packages apps tests scripts infra/mock
+	$(VENV)/mypy packages apps --ignore-missing-imports

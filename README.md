@@ -6,32 +6,45 @@
 
 - 方案设计：[DESIGN.md](./DESIGN.md)
 - 技术实现：[IMPLEMENTATION.md](./IMPLEMENTATION.md)（架构/数据模型/状态机/LLM 契约/卡点/准备清单）
+- 技术选型：[TECH_STACK.md](./TECH_STACK.md)（第三方库选型说明）
 
 ---
 
-## 快速启动（5 步）
+## 快速启动（完整运行）
 
 ```bash
-# 1. 安装依赖（Python 3.11+）
+# 1. 安装依赖（Python 3.11+，自动装全部 10 个包）
 make install
 
 # 2. 启动本地基础设施（Postgres/Redis/Mailpit）
 make infra
 
-# 3. 配置环境变量（LLM key 等）
-make env          # 生成 .env，然后编辑填入 ASDA_LLM_API_KEY
+# 3. 配置环境变量
+make env            # 生成 .env，编辑填入 ASDA_LLM_API_KEY（可选，无 key 走降级模式）
 
-# 4. 启动 mock 服务器（无亚马逊账号也能开发）
-make mock         # 终端 1，保持运行
+# 4. 初始化数据库 + 政策知识库
+make migrate        # 数据库迁移（幂等）
+make ingest-policies  # 政策入库（无 key 降级 hash 向量）
 
-# 5. 验证：跑测试 + 端到端冒烟
-make test
-make smoke        # 需 mock 服务器在运行
+# 5. 启动服务（三个终端，各自保持运行）
+make mock           # 终端 A：mock 服务器（模拟 SP-API/物流/索赔）
+make api            # 终端 B：人工工作台 API（:8000）
+
+# 6. 跑流水线演示（mock 消息 → 裁决 → 落库）
+make demo           # 终端 C：10 条消息处理，结果写入 Postgres
 ```
 
-可选：注入测试邮件到 Mailpit（浏览器开 http://localhost:8025 查看）：
+验证：
+
 ```bash
-make seed-mail
+curl localhost:8000/api/v1/cases              # 查看落库的 case 列表
+curl localhost:8000/api/v1/cases/{id}/handoff # 交接包（转人工的 case）
+curl localhost:8000/api/v1/cases/{id}         # 详情（证据链）
+# 人工复核（awaiting_human 的 case）：
+curl -X POST localhost:8000/api/v1/cases/{id}/review \
+  -H "Content-Type: application/json" \
+  -d '{"decision": "confirmed", "reviewer": "ops"}'
+# 邮件：浏览器打开 http://localhost:8025（Mailpit）
 ```
 
 使用 **uv**（推荐，若已安装）替代 `make install`：
@@ -49,10 +62,18 @@ uv sync            # 安装 workspace 全部包 + dev 组
 | `make infra` | docker compose 启动 Postgres/Redis/Mailpit |
 | `make migrate` | 应用数据库迁移（schema_migrations 记录，幂等） |
 | `make mock` | 启动 mock 服务器（:8100） |
+| `make api` | 启动人工工作台 API（:8000） |
+| `make demo` | 流水线端到端演示：mock 消息 → 裁决 → 落库 |
 | `make seed-mail` | 注入测试邮件到 Mailpit |
 | `make test` | 跑测试（单元 + Postgres 集成，连不上自动 skip） |
 | `make smoke` | 端到端冒烟（需 mock 在跑） |
 | `make env` | 从模板生成 `.env` |
+| `make env-check` | 查看当前生效配置（密钥打码） |
+| `make ingest-policies` | 政策入库（RAG） |
+| `make policy-validate` | 政策校验（入库前自动执行） |
+| `make policy-coverage` | 政策覆盖率统计（实际 vs 期望矩阵） |
+| `make policy-check` | 政策变更检查（sources.json，有变更退出码非零） |
+| `make fetch-policy` | 抓取政策页 → 待审核草稿（用法见脚本） |
 | `make lint` | ruff + mypy |
 
 ---
@@ -60,13 +81,18 @@ uv sync            # 安装 workspace 全部包 + dev 组
 ## 目录结构
 
 ```
-├── DESIGN.md / IMPLEMENTATION.md   # 设计与实现文档
+├── DESIGN.md / IMPLEMENTATION.md / TECH_STACK.md   # 设计/实现/选型文档
 ├── packages/
-│   ├── core/          # Case 模型、状态机、枚举、配置（asda_core）
+│   ├── core/          # Case 模型、状态机、枚举、配置、模板（asda_core）
 │   ├── rules/         # 物流异常分析 + 判定决策表 R1-R6（asda_rules）
 │   ├── risk/          # 风险评分 + 硬闸门 G1-G5（asda_risk）
-│   ├── llm/           # 真实 LLM 客户端：裁决/图片/翻译/抽取（asda_llm）
-│   └── connectors/    # Connector 协议 + Mock 实现（asda_connectors）
+│   ├── llm/           # LLM 客户端：LangChain（默认）/ OpenAI 直连 + PromptStore（asda_llm）
+│   ├── connectors/    # Connector 协议 + Mock 实现（asda_connectors）
+│   ├── repo/          # SQLAlchemy 仓储：Case/证据/动作/审计 + 迁移器（asda_repo）
+│   ├── executors/     # 动作执行器：幂等键 + actions 落库 + 重试（asda_executors）
+│   ├── rag/           # 政策 RAG：embedding/入库/检索/校验/抓取（asda_rag）
+│   └── pipeline/      # LangGraph 流水线编排（asda_pipeline）
+├── apps/api/          # FastAPI 人工工作台后端
 ├── infra/
 │   ├── docker-compose.yml          # Postgres(pgvector)/Redis/Mailpit
 │   ├── mock/mock_server.py         # 假 SP-API + 物流 + 索赔 + 库存
@@ -74,47 +100,55 @@ uv sync            # 安装 workspace 全部包 + dev 组
 │   └── db/migrations/              # SQL 迁移
 ├── data/
 │   ├── fixtures/       # 合成测试数据（订单/物流/消息/政策/索赔）
+│   ├── policies/       # 政策运营：sources.json / coverage_target / 模板 / 草稿
+│   ├── prompts/        # LLM system prompt 模板（adjudicate/图片/翻译/抽取）
+│   ├── templates/      # 通知邮件模板（refund/replacement/reject/investigate）
 │   └── eval/           # 评估集（seed_cases.jsonl）
-├── scripts/smoke.py    # 端到端冒烟脚本
-└── tests/              # pytest 测试
+├── scripts/            # demo/smoke/migrate/env_check/政策工具
+└── tests/              # pytest 测试（100 个）
 ```
 
 ---
 
 ## 配置（.env）
 
-复制 `.env.example` → `.env`，最小必需项：
+复制 `.env.example` → `.env`，完整清单见 `.env.example`。核心项：
 
 | 变量 | 说明 |
 |---|---|
-| `ASDA_LLM_API_KEY` | LLM key（裁决/图片分析/翻译/抽取需要；不填则 LLM 相关功能报错） |
+| `ASDA_LLM_API_KEY` | LLM key（裁决/图片/翻译/抽取/向量化需要；不填走降级模式） |
+| `ASDA_LLM_PROVIDER` | `langchain`（默认，统一客户端）或 `openai`（兼容直连） |
 | `ASDA_LLM_MODEL` | 主模型，默认 `gpt-4o` |
-| `ASDA_LLM_PROVIDER` | `langchain`（默认，LangChain 统一客户端）或 `openai`（兼容直连） |
+| `ASDA_LLM_EMBEDDING_MODEL` | RAG 政策向量化模型，默认 `text-embedding-3-small` |
 | `ASDA_LLM_BASE_URL` | OpenAI 兼容端点（DeepSeek/Qwen/GLM/Kimi/本地 vLLM 等）；留空 = OpenAI 官方 |
-| `ASDA_LLM_VISION_MODEL` | 图片分析专用视觉模型（主模型无视觉时配）；留空 = 用主模型 |
+| `ASDA_LLM_VISION_MODEL` | 图片分析专用视觉模型（主模型无视觉时配） |
+| `ASDA_DATABASE_URL` | Postgres 连接串（docker compose 默认） |
 | `ASDA_MOCK_BASE_URL` | mock 服务器地址，默认 `http://localhost:8100` |
+| `ASDA_PROMPTS_DIR` / `ASDA_TEMPLATES_DIR` | prompt / 邮件模板目录 |
 
-风控阈值（退款上限、破损窗口、A2Z 时限）也可在 `.env` 覆盖，见 `.env.example`。
+风控阈值（退款上限、物流判定、闸门阈值等 26 个变量）也全部可在 `.env` 覆盖，见 `.env.example`；改完用 `make env-check` 确认生效。
 
 ---
 
 ## 当前状态
 
-**✅ 已实现（23 个测试全过 + 冒烟通过）**
-- 核心域：Case 模型、状态机（非法迁移拦截）、枚举、配置
-- 规则引擎：物流异常识别（停滞/无揽收/延迟上报/FBA 路径）、决策表 R1-R6
-- 风险：加权评分、硬闸门 G1-G5、三档分流
-- LLM：真实客户端骨架（prompt 契约按文档 §8，接 key 即可用）
-- Connector：协议 + Mock 实现（对接 mock_server）
+**✅ 已实现（100 测试 + ruff + mypy 全绿）**
+- 核心域：Case 模型、状态机、枚举、配置（任意 CWD 读 .env）
+- 规则引擎：物流异常识别、决策表 R1-R6（阈值可配置）
+- 风险：加权评分、硬闸门 G1-G5、三档分流（阈值可配置）
+- LLM：LangChain 统一客户端（默认）+ OpenAI 直连备选；prompt 外部化（data/prompts）
+- 流水线：LangGraph 编排（normalize→evidence→adjudicate→risk→execute/escalate）
+- 仓储：Case/证据/动作/审计落库 Postgres，幂等去重 + 终态短路
+- 执行器：幂等键 + actions 表 + 指数退避重试（agent/human 统一）
+- 人工工作台 API：case 列表/详情/交接包/复核（confirmed/modified/rejected）
+- RAG：政策入库/检索（pgvector，marketplace/生效期过滤）+ 运营工具（模板/校验/覆盖率/变更检查/抓取草稿）
 - Mock 环境：假 SP-API/物流/索赔/库存、Mailpit 邮箱、fixtures、评估集
-- DB：初始迁移 SQL
 
-**⏳ 待实现（建议顺序）**
-1. 流水线编排（LangGraph：normalize → evidence → adjudicate → risk → execute）
-2. 执行器（refund/replacement/email 正式实现）
-3. SQLAlchemy 仓储层（Case 落库，迁移 SQL 已就绪）
-4. FastAPI 服务（人工工作台后端 API）
-5. RAG 政策检索（pgvector，fixtures/policies.json 可入库）
+**⏳ 待实现（可选方向）**
+1. 周报报表 API（weekly_reports 表已就绪）
+2. 前端工作台 UI
+3. 评估集回归工具（data/eval/ 已有种子数据）
+4. 真实 SP-API connector（需亚马逊开发者账号）
 
 ---
 
