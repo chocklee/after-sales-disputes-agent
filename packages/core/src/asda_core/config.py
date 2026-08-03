@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     llm_base_url: str | None = None  # OpenAI 兼容端点：DeepSeek/Qwen/GLM/Kimi/OpenRouter/本地 vLLM 等
     llm_vision_model: str | None = None  # 图片分析专用视觉模型（如主模型无视觉，如 DeepSeek）；空则用主模型
     llm_embedding_model: str = "text-embedding-3-small"  # RAG 政策向量化模型（OpenAI 兼容 embeddings）
+    rag_threshold: float = 0.72  # RAG 相似度阈值（按 embedding 模型调整：OpenAI 0.72；bge-m3 等本地模型通常 0.5-0.6）
     llm_embedding_base_url: str | None = None  # embedding 独立端点（如 DeepSeek 无 embedding，需配硅基流动/智谱/OpenAI）；留空 = 用 llm_base_url
     prompts_dir: Path = Path("data/prompts")  # system prompt 模板目录（adjudicate/image_analysis/extract_order/translate.md）
     templates_dir: Path = Path("data/templates")  # 通知邮件模板目录（refund/replacement/reject/investigate.md）

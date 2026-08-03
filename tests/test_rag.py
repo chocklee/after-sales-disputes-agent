@@ -52,6 +52,8 @@ def clean_policies(engine, loop):
         async with engine.begin() as conn:
             await conn.execute(text("DELETE FROM policy_chunks"))
             await conn.execute(text("DELETE FROM policy_documents"))
+            # 注意：不在这里恢复政策库——scripts/demo.py 会自动检查并幂等入库（真实 embedding）。
+            # 若在测试里用 hash 向量恢复，会污染库（真实检索时相似度全低 → RAG 0 命中）。
 
     run(loop, _clean())  # 测试前清空（避免与其他测试/手工入库的数据冲突）
     yield

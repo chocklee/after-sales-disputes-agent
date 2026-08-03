@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from pathlib import Path
 from typing import Any
 
 from asda_connectors import MockSpApiConnector
@@ -73,9 +74,19 @@ async def main() -> int:
     engine = create_engine(settings.database_url)
     session_factory = create_session_factory(engine)
     repo = CaseRepository(session_factory)
-    rag = PolicyRetriever(session_factory, EmbeddingClient(settings))
+    rag = PolicyRetriever(session_factory, EmbeddingClient(settings), threshold=settings.rag_threshold)
     executor = Executor(ports=ports, action_repo=ActionRepository(session_factory), templates=TemplateStore(settings.templates_dir))
     pipeline = Pipeline(ports=ports, llm=llm, settings=settings, repo=repo, rag=rag, executor=executor)
+
+    # 政策库为空时自动入库（测试隔离/手工清库后 demo 仍完整；幂等，已有则跳过）
+    from asda_rag import EmbeddingClient as _EC, ingest_policies as _ingest, load_policies_file
+    async with session_factory() as _s:
+        from sqlalchemy import func, select
+        from asda_repo.orm import PolicyDocumentORM
+        _n = (await _s.execute(select(func.count()).select_from(PolicyDocumentORM))).scalar()
+    if _n == 0:
+        inserted = await _ingest(session_factory, load_policies_file(Path("data/fixtures/policies.json")), _EC(settings))
+        print(f"政策库为空，已自动入库 {inserted} 条政策（RAG 检索/政策原文依赖）\n")
 
     # 三路入站：站内信 + A-to-Z 索赔 + FBA 退货申请（统一归一化为事件）
     events: list[dict[str, Any]] = []
