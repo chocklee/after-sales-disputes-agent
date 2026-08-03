@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import json
+from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[4] / "infra" / "db" / "migrations"
+
+
+def _json_default(o: Any) -> Any:
+    """JSONB 列自定义序列化：datetime/date → ISO 字符串（asyncpg 默认不认识 datetime）。"""
+    if isinstance(o, (datetime, date)):
+        return o.isoformat()
+    raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
 
 
 def _split_sql(sql: str) -> list[str]:
@@ -32,7 +42,11 @@ def _split_sql(sql: str) -> list[str]:
 
 
 def create_engine(database_url: str) -> AsyncEngine:
-    return create_async_engine(database_url, pool_pre_ping=True)
+    return create_async_engine(
+        database_url,
+        pool_pre_ping=True,
+        json_serializer=lambda obj: json.dumps(obj, default=_json_default),
+    )
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

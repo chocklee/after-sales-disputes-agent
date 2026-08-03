@@ -47,20 +47,27 @@ class PipelineState(TypedDict, total=False):
     gates: list[str]
     handoff: dict[str, Any]
     error: str  # 异常/升级原因（订单查无、执行失败等）
+    skip: bool  # 终态 case 收到重复事件 → 短路不重复处理
 
 
 class Pipeline:
-    """裁决流水线。构建一次可多次 run（每次事件一个 Case）。"""
+    """裁决流水线。构建一次可多次 run（每次事件一个 Case）。
+
+    repo 可选：传入 CaseRepository 时 Case/证据落库（normalize 幂等 create，
+    终态节点 update）；None = 纯内存模式（单元测试/演示）。
+    """
 
     def __init__(
         self,
         ports: EvidencePorts,
         llm: LLMPorts,
         settings: Settings | None = None,
+        repo: Any = None,  # CaseRepository | None（延迟 import 避免硬依赖）
     ) -> None:
         self.ports = ports
         self.llm = llm
         self.settings = settings or get_settings()
+        self.repo = repo
         self._templates = TemplateStore(self.settings.templates_dir)
         self.graph = self._build()
 
@@ -77,6 +84,14 @@ class Pipeline:
             customer_id=None,
         )
         case.add_evidence(EvidenceType.MESSAGE_TEXT, {"text": event.get("text", ""), "event_id": event.get("event_id")})
+        if self.repo is not None:
+            # 幂等 create：同 (store, channel, ref) 已存在时返回 DB 中的 case
+            persisted = await self.repo.create(case)
+            if persisted.id != case.id:  # 幂等命中（已存在）
+                if persisted.status in (CaseStatus.CLOSED, CaseStatus.ESCALATED, CaseStatus.AWAITING_HUMAN):
+                    # 终态重复事件：短路，不重复处理（IMPLEMENTATION.md §6.9 去重）
+                    return {"case": persisted, "skip": True}
+                case = persisted  # 处理中：并入已有 case 继续
         return {"case": case}
 
     async def collect_evidence(self, state: PipelineState) -> dict[str, Any]:
@@ -260,6 +275,8 @@ class Pipeline:
             return {"error": f"action_failed: {type(e).__name__}"}
 
         case.transition(CaseStatus.CLOSED)
+        if self.repo is not None:
+            await self.repo.update(case)
         return {}
 
     async def escalate_to_human(self, state: PipelineState) -> dict[str, Any]:
@@ -285,9 +302,16 @@ class Pipeline:
             "error": error,
         }
         case.handoff = handoff
+        if self.repo is not None:
+            await self.repo.update(case)
         return {"handoff": handoff}
 
     # ---------- 路由 ----------
+
+    @staticmethod
+    def route_after_normalize(state: PipelineState) -> str:
+        """终态 case 的重复事件直接结束；否则进入证据收集。"""
+        return "done" if state.get("skip") else "collect_evidence"
 
     @staticmethod
     def route_after_evidence(state: PipelineState) -> str:
@@ -313,7 +337,10 @@ class Pipeline:
         g.add_node("escalate", self.escalate_to_human)
 
         g.set_entry_point("normalize")
-        g.add_edge("normalize", "collect_evidence")
+        g.add_conditional_edges(
+            "normalize", self.route_after_normalize,
+            {"collect_evidence": "collect_evidence", "done": END},
+        )
         g.add_conditional_edges("collect_evidence", self.route_after_evidence, {"adjudicate": "adjudicate", "escalate": "escalate"})
         g.add_edge("adjudicate", "risk_score")
         g.add_conditional_edges("risk_score", self.route_by_band, {"execute": "execute_actions", "escalate": "escalate"})
