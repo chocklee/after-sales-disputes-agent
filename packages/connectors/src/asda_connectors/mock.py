@@ -41,6 +41,26 @@ class MockSpApiConnector:
             resp.raise_for_status()
         return resp.json().get("claims", [])
 
+    # ---------- 证据收集（流水线调用） ----------
+
+    async def get_order(self, order_number: str) -> dict[str, Any] | None:
+        """订单快照；查无返回 None（流水线 → 转人工，禁止猜测）。"""
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(f"{self.base_url}/orders/{order_number}", timeout=10)
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return self._normalize_orders([resp.json()])[0]
+
+    async def get_tracking_by_order(self, order_number: str) -> dict[str, Any] | None:
+        """按订单号查物流轨迹；无轨迹返回 None（FBA/无单号）。"""
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(f"{self.base_url}/tracking/by-order/{order_number}", timeout=10)
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+
     # ---------- 执行（出站动作） ----------
 
     async def refund(self, order_id: str, amount: float) -> dict[str, Any]:

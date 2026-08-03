@@ -1,0 +1,109 @@
+"""测试替身（Test Doubles）：供 tests/ 使用，产品代码不依赖。
+
+说明：这不是产品层的 mock——产品 LLM 是真实 API（LLMClient）。测试替身
+只存在于测试目录，用于让流水线测试确定性、零成本、不触网。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from asda_core.models import Verdict
+
+FIXTURES = Path(__file__).resolve().parents[1] / "data" / "fixtures"
+
+
+def load_fixture(name: str) -> list[dict[str, Any]]:
+    with (FIXTURES / name).open(encoding="utf-8") as f:
+        return json.load(f)
+
+
+class FakePorts:
+    """内存版渠道端口：数据来自真实 fixtures，动作记录调用历史供断言。"""
+
+    def __init__(self, out_of_stock_skus: set[str] | None = None) -> None:
+        self.orders = {o["order_number"]: o for o in load_fixture("orders.json")}
+        self.shipments = {s["order_number"]: s for s in load_fixture("shipments.json")}
+        self.out_of_stock_skus = out_of_stock_skus or {"SKU-B2"}
+        self.calls: list[tuple[str, Any]] = []  # (方法名, 参数)
+
+    async def get_order(self, order_number: str) -> dict[str, Any] | None:
+        return self.orders.get(order_number)
+
+    async def get_tracking_by_order(self, order_number: str) -> dict[str, Any] | None:
+        return self.shipments.get(order_number)
+
+    async def refund(self, order_id: str, amount: float) -> dict[str, Any]:
+        self.calls.append(("refund", {"order_id": order_id, "amount": amount}))
+        return {"refund_id": f"rf_{order_id}", "status": "success"}
+
+    async def replacement(self, order_id: str, sku: str, quantity: int = 1) -> dict[str, Any]:
+        self.calls.append(("replacement", {"order_id": order_id, "sku": sku}))
+        if sku in self.out_of_stock_skus:
+            raise RuntimeError("Insufficient stock")
+        return {"replacement_id": f"rp_{order_id}", "new_tracking_number": "REPL-TEST-001", "status": "created"}
+
+    async def send_message(self, order_id: str, body: str) -> dict[str, Any]:
+        self.calls.append(("send_message", {"order_id": order_id}))
+        return {"message_id": f"out_{order_id}", "status": "sent"}
+
+
+class FakeLLM:
+    """LLM 替身：translate 固定映射；analyze_image 按文件名；adjudicate 兜底 escalate。"""
+
+    def __init__(self, translate_map: dict[str, str] | None = None) -> None:
+        self.translate_map = translate_map or {
+            "Ich habe meine Bestellung 113-4455667-8901234 immer noch nicht erhalten. Wo ist das Paket? Seit zwei Wochen keine Aktualisierung. Bitte erstatten oder neu senden.":
+            "I still have not received my order 113-4455667-8901234. No update for two weeks. Please refund or reship.",
+        }
+
+    async def translate(self, text: str, target_lang: str = "en") -> str:
+        return self.translate_map.get(text, text)
+
+    async def analyze_image(self, image_bytes: bytes) -> dict[str, Any]:
+        return {"has_damage": False, "damage_type": None, "damage_severity": None,
+                "package_damage_visible": False, "confidence": 0.3, "summary_en": "stub"}
+
+    async def adjudicate(self, **kwargs: Any) -> Verdict:
+        """规则未命中时的兜底：证据不足 → 转人工（与产品 LLM 契约一致）。"""
+        return Verdict(
+            issue_type="other",
+            liability="undetermined",
+            confidence=0.3,
+            policy_citations=[],
+            suggested_action="escalate",
+            needs_human=True,
+            reason_en="Rule engine miss; LLM (stub) escalates.",
+            reason_zh="规则未命中，LLM 兜底转人工。",
+            source="llm",
+        )
+
+
+def make_event(
+    channel: str = "buyer_message",
+    channel_ref: str = "msg_test",
+    text: str = "",
+    order_hint: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+    sent_at: str | None = None,
+    buyer: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """构造归一化事件（对齐 MockSpApiConnector.poll_messages 输出形状）。
+
+    默认不带消息时间：延迟报破损检测需要 sent_at/received_at 与轨迹时间可比，
+    测试未显式给时间时视为无时间信息（不触发 late_damage_report）。
+    """
+    event = {
+        "store_id": "us-main",
+        "channel": channel,
+        "channel_ref": channel_ref,
+        "text": text,
+        "attachments": attachments or [],
+        "order_hint": order_hint,
+        "buyer": buyer,
+    }
+    if sent_at:
+        event["received_at"] = sent_at
+    return event

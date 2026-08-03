@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_RISK_WEIGHTS = {
@@ -34,6 +35,7 @@ class Settings(BaseSettings):
     max_refund_per_case: float = 150.0
     damage_report_grace_days: int = 3
     a2z_response_hours: int = 72
+    manual_review_sku_list: list[str] = Field(default_factory=list)  # G5 闸门：高价/易碎/新品 SKU
     risk_weights: dict[str, float] = DEFAULT_RISK_WEIGHTS
     risk_green_threshold: float = 0.35
     risk_yellow_threshold: float = 0.65

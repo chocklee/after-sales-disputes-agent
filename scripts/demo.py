@@ -1,0 +1,96 @@
+"""端到端演示：真实 MockSpApiConnector + 流水线跑完 mock 站内信事件。
+
+前置：mock 服务器在 8100 端口运行（make mock）。
+LLM：若 .env 配置了 ASDA_LLM_API_KEY 则用真实 LLMClient；否则用内置最小
+stub（仅演示用——规则引擎覆盖的场景（破损/丢件/地址/争议）不需要 LLM）。
+
+用法：.venv/bin/python scripts/demo.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from typing import Any
+
+from asda_connectors import MockSpApiConnector
+from asda_core.config import get_settings
+from asda_core.models import Verdict
+from asda_llm import LLMClient
+from asda_pipeline import Pipeline
+
+
+class MinimalStubLLM:
+    """演示用最小替身：不触网。生产请用 LLMClient（ASDA_LLM_API_KEY）。"""
+
+    async def translate(self, text: str, target_lang: str = "en") -> str:
+        return text
+
+    async def analyze_image(self, image_bytes: bytes) -> dict[str, Any]:
+        return {"has_damage": False, "damage_type": None, "damage_severity": None,
+                "package_damage_visible": False, "confidence": 0.3, "summary_en": "stub"}
+
+    async def adjudicate(self, **kwargs: Any) -> Verdict:
+        return Verdict(issue_type="other", liability="undetermined", confidence=0.3,
+                       suggested_action="escalate", needs_human=True,
+                       reason_zh="规则未命中，演示 stub 转人工（生产走真实 LLM）。", source="llm")
+
+
+def _buyer_from_flags(flags: list[str] | None) -> dict[str, float] | None:
+    """从消息 flags 解析买家画像（如 'buyer_history: a2z_count_90d=3, refund_rate_90d=0.35'）。"""
+    for f in flags or []:
+        if f.startswith("buyer_history:") and ":" in f:
+            kv: dict[str, float] = {}
+            for part in f.split(":", 1)[1].split(","):
+                k, _, v = part.strip().partition("=")
+                if v:
+                    try:
+                        kv[k.strip()] = float(v)
+                    except ValueError:
+                        pass
+            return kv or None
+    return None
+
+
+async def main() -> int:
+    settings = get_settings()
+    ports = MockSpApiConnector(base_url=settings.mock_base_url)
+    try:
+        llm = LLMClient(settings)
+        print("LLM: 真实客户端（已配置 key）")
+    except Exception:
+        llm = MinimalStubLLM()
+        print("LLM: 演示 stub（未配置 ASDA_LLM_API_KEY）")
+
+    pipeline = Pipeline(ports=ports, llm=llm, settings=settings)
+
+    messages = await ports.poll_messages()
+    print(f"从 mock 服务器拉取 {len(messages)} 条站内信\n")
+    print(f"{'事件':<12}{'状态':<18}{'档位':<8}{'判定':<28}{'动作'}")
+    print("-" * 78)
+
+    for m in messages:
+        event = {
+            "store_id": "us-main",
+            "channel": m["channel"],
+            "channel_ref": m["message_id"],
+            "received_at": m["sent_at"],
+            "text": m["text"],
+            "attachments": m.get("attachments", []),
+            "order_hint": m.get("order_hint"),
+            "buyer": _buyer_from_flags(m.get("flags")),
+        }
+        state = await pipeline.run(event)
+        case = state["case"]
+        verdict = state.get("verdict")
+        liability = verdict.liability.value if verdict else "-"
+        action = verdict.suggested_action if verdict else "-"
+        band = state.get("band").value if state.get("band") else "-"
+        print(f"{m['message_id']:<12}{case.status.value:<18}{band:<8}"
+              f"{case.issue_type.value + '/' + liability if case.issue_type else '-':<28}{action}")
+    print("\n演示完成：规则命中场景自动执行，风险场景转人工（交接包在 case.handoff）。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

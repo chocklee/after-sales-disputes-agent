@@ -60,8 +60,8 @@
     "status": "returned",
     "events": [
       { "event_type": "picked_up", "occurred_at": "2025-05-31T02:00:00Z", "location": "Shenzhen, CN" },
-      { "event_type": "delivery_failed", "occurred_at": "2025-06-03T11:00:00Z", "location": "Seattle, US", "reason": "Incorrect address provided by buyer" },
-      { "event_type": "returned_to_sender", "occurred_at": "2025-06-06T09:00:00Z", "location": "Shenzhen, CN" }
+      { "event_type": "exception", "occurred_at": "2025-06-03T11:00:00Z", "location": "Seattle, US", "proof": { "reason": "Incorrect address provided by buyer" } },
+      { "event_type": "exception", "occurred_at": "2025-06-06T09:00:00Z", "location": "Shenzhen, CN", "proof": { "reason": "Returned to sender" } }
     ]
   },
   {

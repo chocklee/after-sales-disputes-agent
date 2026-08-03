@@ -1,0 +1,321 @@
+"""LangGraph 流水线：normalize → collect_evidence → adjudicate → risk_score → execute/escalate。
+
+节点职责（IMPLEMENTATION.md §5 状态机 + §6 模块设计）：
+- normalize:          事件 → Case（状态机入口）
+- collect_evidence:   订单快照/物流轨迹/翻译/图片 → EvidenceBundle（订单查无 → 直接转人工）
+- adjudicate:         规则引擎先判（R1-R6），未命中 → LLM 裁决器（无政策引用 → 人工）
+- risk_score:         证据评分 + 硬闸门 G1-G5 + 加权评分 → 三档分流
+- execute_actions:    green 档执行（退款/补发/通知），失败 → 转人工
+- escalate_to_human:  交接包组装 + AWAITING_HUMAN/ESCALATED
+
+依赖注入：EvidencePorts（connector）+ LLMPorts（LLM），生产用真实实现，测试用替身。
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any, TypedDict
+from uuid import uuid4
+
+from langgraph.graph import END, StateGraph
+
+from asda_core.config import Settings, get_settings
+from asda_core.enums import CaseStatus, Channel, EvidenceType, IssueType, Liability, RiskBand
+from asda_core.models import Case, PolicyCitation, Verdict
+from asda_pipeline.evidence import EvidenceBundle, compute_evidence_score, damage_report_delay_days
+from asda_pipeline.ports import EvidencePorts, LLMPorts
+from asda_risk import decide_band, hard_gates, risk_score
+from asda_rules import RuleInput, TrackingEvent, adjudicate_by_rules, analyze_shipment
+
+ORDER_RE = re.compile(r"\d{3}-\d{7}-\d{7}")
+
+# 简易情绪/意图信号（骨架版关键词；后续可换 LLM 意图分类）
+_REVIEW_THREAT_RE = re.compile(r"1[- ]?star|negative review|report you|bad review", re.IGNORECASE)
+_LOST_CLAIM_RE = re.compile(r"not received|never received|nicht erhalten|no recibido|jamais recu", re.IGNORECASE)
+_ADDRESS_ERROR_RE = re.compile(r"wrong address|typed my address|incorrect address", re.IGNORECASE)
+
+
+class PipelineState(TypedDict, total=False):
+    event: dict[str, Any]
+    case: Case
+    bundle: EvidenceBundle
+    verdict: Verdict
+    band: RiskBand
+    gates: list[str]
+    handoff: dict[str, Any]
+    error: str  # 异常/升级原因（订单查无、执行失败等）
+
+
+class Pipeline:
+    """裁决流水线。构建一次可多次 run（每次事件一个 Case）。"""
+
+    def __init__(
+        self,
+        ports: EvidencePorts,
+        llm: LLMPorts,
+        settings: Settings | None = None,
+    ) -> None:
+        self.ports = ports
+        self.llm = llm
+        self.settings = settings or get_settings()
+        self.graph = self._build()
+
+    # ---------- 节点 ----------
+
+    async def normalize(self, state: PipelineState) -> dict[str, Any]:
+        event = state["event"]
+        case = Case(
+            case_no=f"{datetime.now(UTC):%Y%m%d}-{uuid4().hex[:8]}",
+            store_id=event.get("store_id", "us-main"),
+            channel=Channel(event.get("channel", "buyer_message")),
+            channel_ref=event.get("channel_ref", uuid4().hex),
+            order_number=event.get("order_hint"),
+            customer_id=None,
+        )
+        case.add_evidence(EvidenceType.MESSAGE_TEXT, {"text": event.get("text", ""), "event_id": event.get("event_id")})
+        return {"case": case}
+
+    async def collect_evidence(self, state: PipelineState) -> dict[str, Any]:
+        case: Case = state["case"]
+        event = state["event"]
+        case.transition(CaseStatus.EVIDENCE_COLLECTING)
+
+        text = event.get("text") or ""
+        # 订单号：事件 hint 优先，其次正则抽取（抽取失败 → 转人工，禁止猜测）
+        order_number = event.get("order_hint") or (ORDER_RE.search(text).group(0) if ORDER_RE.search(text) else None)
+        case.order_number = order_number
+        if not order_number:
+            return {"error": "order_not_found"}
+
+        order = await self.ports.get_order(order_number)
+        if order is None:
+            return {"error": "order_not_found"}
+
+        tracking = await self.ports.get_tracking_by_order(order_number)
+        logistics = None
+        if tracking:
+            events = [
+                TrackingEvent(event_type=e["event_type"], occurred_at=datetime.fromisoformat(e["occurred_at"].replace("Z", "+00:00")),
+                              location=e.get("location"), proof=e.get("proof"))
+                for e in tracking.get("events", [])
+            ]
+            delivered_at = next((e.occurred_at for e in events if e.event_type == "delivered"), None)
+            logistics = analyze_shipment(
+                events,
+                claimed_lost_after_delivery=_LOST_CLAIM_RE.search(text) is not None,
+                damage_report_delay_days=damage_report_delay_days([event], delivered_at),
+                has_external_tracking=tracking.get("carrier", "").upper() != "AMZN",
+            )
+
+        # 翻译（真实实现带 sha256 缓存；此处直接调用）
+        translated = text
+        if text and not text.isascii():
+            try:
+                translated = await self.llm.translate(text)
+            except Exception:
+                translated = text  # 翻译失败降级用原文（裁决端可处理）
+
+        bundle = EvidenceBundle(
+            order=order,
+            logistics=logistics,
+            messages=[{**event, "translated_text": translated}],
+            buyer_profile=event.get("buyer"),
+        )
+        case.add_evidence(EvidenceType.ORDER_SNAPSHOT, order)
+        if logistics is not None:
+            case.add_evidence(EvidenceType.LOGISTICS_EVENT, logistics.model_dump())
+        return {"bundle": bundle}
+
+    async def adjudicate(self, state: PipelineState) -> dict[str, Any]:
+        case: Case = state["case"]
+        bundle: EvidenceBundle = state["bundle"]
+        case.transition(CaseStatus.ADJUDICATING)
+
+        text = (bundle.messages[0].get("translated_text") or "") if bundle.messages else ""
+        has_image = any(a.get("type") == "image" for a in (state["event"].get("attachments") or []))
+
+        inp = RuleInput(
+            bundle.logistics or analyze_shipment([], has_external_tracking=False),
+            buyer_reports_lost=_LOST_CLAIM_RE.search(text) is not None,
+            buyer_address_error=_ADDRESS_ERROR_RE.search(text) is not None,
+            damage_photo_evidence=has_image,
+            fba_return_reason_code=state["event"].get("return_reason_code"),
+        )
+        verdict = adjudicate_by_rules(inp)
+
+        if verdict is None:  # 规则未命中 → LLM 裁决器（无政策引用 → needs_human）
+            order = bundle.order or {}
+            llm_result = await self.llm.adjudicate(
+                marketplace=order.get("marketplace", "amazon_us"),
+                buyer_message_en=text,
+                order_summary={
+                    "amount_total": order.get("amount_total"),
+                    "currency": order.get("currency"),
+                    "purchased_at": order.get("purchased_at"),
+                    "items": order.get("items", []),
+                },
+                logistics_summary={
+                    "delivered": bundle.logistics.delivered if bundle.logistics else None,
+                    "anomalies": [a.type for a in bundle.logistics.anomalies] if bundle.logistics else [],
+                    "time_in_transit_days": bundle.logistics.time_in_transit_days if bundle.logistics else None,
+                },
+                image_analyses=[i.model_dump() for i in bundle.images],
+                policy_chunks=[],
+                auto_refund_limit=self.settings.auto_refund_limit,
+            )
+            verdict = Verdict.model_validate(llm_result)
+
+        case.verdict = verdict
+        case.issue_type = verdict.issue_type
+        case.liability = verdict.liability
+        for cit in verdict.policy_citations:
+            case.add_evidence(EvidenceType.POLICY_CITATION, {"policy_id": cit.policy_id, "relevance": cit.relevance})
+        return {"verdict": verdict}
+
+    async def risk_score(self, state: PipelineState) -> dict[str, Any]:
+        case: Case = state["case"]
+        bundle: EvidenceBundle = state["bundle"]
+        verdict: Verdict = state["verdict"]
+        order = bundle.order or {}
+        amount = float(order.get("amount_total") or 0.0)
+
+        buyer = state["event"].get("buyer")
+        buyer_profile = SimpleNamespace(**buyer) if buyer else None
+
+        skus = [i.get("sku", "") for i in order.get("items", [])]
+        sku_in_manual_review = any(s in self.settings.manual_review_sku_list for s in skus)
+
+        text = (bundle.messages[0].get("translated_text") or "") if bundle.messages else ""
+        gates = hard_gates(
+            amount=amount,
+            auto_refund_limit=self.settings.auto_refund_limit,
+            buyer=buyer_profile,
+            evidence_score=compute_evidence_score(bundle),
+            verdict_confidence=verdict.confidence,
+            has_policy_citation=bool(verdict.policy_citations),
+            sku_in_manual_review=sku_in_manual_review,
+        )
+        score = risk_score(
+            amount=amount,
+            buyer=buyer_profile,
+            evidence_score=compute_evidence_score(bundle),
+            verdict_confidence=verdict.confidence,
+            threatens_review=_REVIEW_THREAT_RE.search(text) is not None,
+            auto_refund_limit=self.settings.auto_refund_limit,
+            weights=self.settings.risk_weights,
+        )
+        band, gates = decide_band(score, gates, self.settings)
+        if verdict.needs_human and band == RiskBand.GREEN:
+            band = RiskBand.YELLOW  # LLM 显式要求人工 → 升档
+
+        case.risk_score = round(score, 3)
+        case.risk_band = band
+        return {"band": band, "gates": gates}
+
+    async def execute_actions(self, state: PipelineState) -> dict[str, Any]:
+        case: Case = state["case"]
+        verdict: Verdict = state["verdict"]
+        bundle: EvidenceBundle = state["bundle"]
+        case.transition(CaseStatus.AUTO_EXECUTING)
+
+        order = bundle.order or {}
+        order_number = str(order.get("order_number", case.order_number or ""))
+        items = order.get("items") or []
+        sku = items[0].get("sku", "") if items else ""
+
+        try:
+            if verdict.suggested_action == "refund":
+                await self.ports.refund(order_number, float(order.get("amount_total") or 0.0))
+                await self._notify(order_number, f"Dear customer, we have issued a full refund for order {order_number}.")
+            elif verdict.suggested_action == "replacement":
+                try:
+                    result = await self.ports.replacement(order_number, sku)
+                except Exception:
+                    # 无库存/补发失败 → 转人工，建议退款
+                    return {"error": "replacement_failed"}
+                tracking = result.get("new_tracking_number", "")
+                await self._notify(order_number, f"Dear customer, your replacement has been shipped. New tracking number: {tracking}.")
+            elif verdict.suggested_action == "reject":
+                await self._notify(order_number, "Dear customer, after review we are unable to approve this request per our return policy.")
+            elif verdict.suggested_action == "investigate":
+                await self._notify(order_number, "Dear customer, our records show delivery confirmation. We are investigating and will follow up.")
+            else:  # escalate 及其他 → 人工
+                return {"error": "action_needs_human"}
+        except Exception as e:  # 无库存 422 / API 失败 → 转人工
+            return {"error": f"action_failed: {type(e).__name__}"}
+
+        case.transition(CaseStatus.CLOSED)
+        return {}
+
+    async def escalate_to_human(self, state: PipelineState) -> dict[str, Any]:
+        case: Case = state["case"]
+        verdict: Verdict | None = state.get("verdict")
+        error = state.get("error")
+
+        if case.status in (CaseStatus.OPEN, CaseStatus.EVIDENCE_COLLECTING):
+            case.transition(CaseStatus.ESCALATED)
+        else:
+            case.transition(CaseStatus.AWAITING_HUMAN)
+
+        handoff = {
+            "summary_zh": f"{case.channel.value} 事件 #{case.channel_ref}，"
+                          f"订单 {case.order_number or '未知'}，"
+                          f"判定 {verdict.liability.value if verdict else 'undetermined'}，"
+                          f"建议动作 {verdict.suggested_action if verdict else 'escalate'}",
+            "suggested_liability": verdict.liability.value if verdict else "undetermined",
+            "suggested_action": ("refund" if error == "replacement_failed"
+                                 else (verdict.suggested_action if verdict else "escalate")),
+            "confidence": verdict.confidence if verdict else 0.0,
+            "risk_flags": state.get("gates", []),
+            "error": error,
+        }
+        case.handoff = handoff
+        return {"handoff": handoff}
+
+    # ---------- 路由 ----------
+
+    @staticmethod
+    def route_after_evidence(state: PipelineState) -> str:
+        return "escalate" if state.get("error") else "adjudicate"
+
+    @staticmethod
+    def route_by_band(state: PipelineState) -> str:
+        return "execute" if state.get("band") == RiskBand.GREEN else "escalate"
+
+    @staticmethod
+    def route_after_execute(state: PipelineState) -> str:
+        return "escalate" if state.get("error") else "done"
+
+    # ---------- 构建 ----------
+
+    def _build(self):
+        g = StateGraph(PipelineState)
+        g.add_node("normalize", self.normalize)
+        g.add_node("collect_evidence", self.collect_evidence)
+        g.add_node("adjudicate", self.adjudicate)
+        g.add_node("risk_score", self.risk_score)
+        g.add_node("execute_actions", self.execute_actions)
+        g.add_node("escalate", self.escalate_to_human)
+
+        g.set_entry_point("normalize")
+        g.add_edge("normalize", "collect_evidence")
+        g.add_conditional_edges("collect_evidence", self.route_after_evidence, {"adjudicate": "adjudicate", "escalate": "escalate"})
+        g.add_edge("adjudicate", "risk_score")
+        g.add_conditional_edges("risk_score", self.route_by_band, {"execute": "execute_actions", "escalate": "escalate"})
+        g.add_conditional_edges("execute_actions", self.route_after_execute, {"escalate": "escalate", "done": END})
+        g.add_edge("escalate", END)
+        return g.compile()
+
+    async def run(self, event: dict[str, Any]) -> PipelineState:
+        """便捷入口：一次事件跑完整流水线。"""
+        return await self.graph.ainvoke({"event": event})
+
+    # ---------- 内部 ----------
+
+    async def _notify(self, order_number: str, body: str) -> None:
+        try:
+            await self.ports.send_message(order_number, body)
+        except Exception:
+            pass  # 通知失败不阻断主动作（退款/补发已成功），审计由执行器层负责

@@ -1,0 +1,39 @@
+"""流水线依赖端口（Ports）：connector/LLM 的抽象，测试注入替身、生产注入真实实现。"""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+
+class EvidencePorts(Protocol):
+    """证据收集与动作执行所需的渠道能力（MockSpApiConnector 已实现）。"""
+
+    async def get_order(self, order_number: str) -> dict[str, Any] | None: ...
+
+    async def get_tracking_by_order(self, order_number: str) -> dict[str, Any] | None: ...
+
+    async def refund(self, order_id: str, amount: float) -> dict[str, Any]: ...
+
+    async def replacement(self, order_id: str, sku: str, quantity: int = 1) -> dict[str, Any]: ...
+
+    async def send_message(self, order_id: str, body: str) -> dict[str, Any]: ...
+
+
+class LLMPorts(Protocol):
+    """LLM 能力（LLMClient 已实现；测试注入轻量替身）。"""
+
+    async def translate(self, text: str, target_lang: str = "en") -> str: ...
+
+    async def analyze_image(self, image_bytes: bytes) -> dict[str, Any]: ...
+
+    async def adjudicate(
+        self,
+        *,
+        marketplace: str,
+        buyer_message_en: str,
+        order_summary: dict[str, Any],
+        logistics_summary: dict[str, Any],
+        image_analyses: list[dict[str, Any]],
+        policy_chunks: list[dict[str, str]],
+        auto_refund_limit: float,
+    ) -> Any: ...

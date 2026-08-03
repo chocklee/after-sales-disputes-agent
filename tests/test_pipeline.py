@@ -1,0 +1,121 @@
+"""流水线端到端测试：fixtures 覆盖矩阵 → 判定 → 分流 → 执行/转人工（测试替身，不触网）。"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from asda_core.config import get_settings
+from asda_core.enums import CaseStatus, RiskBand
+from asda_pipeline import Pipeline
+from tests.fakes import FakeLLM, FakePorts, make_event
+
+# fixtures 里德语丢件消息的原文（FakeLLM 有对应翻译）
+DE_LOST_TEXT = ("Ich habe meine Bestellung 113-4455667-8901234 immer noch nicht erhalten. "
+                "Wo ist das Paket? Seit zwei Wochen keine Aktualisierung. Bitte erstatten oder neu senden.")
+
+CRACKED_MSG = ("Hi, I received the phone case yesterday and it arrived broken - there is a crack "
+               "on the top corner. See photo attached. Can you send me a replacement?")
+
+
+def run(event: dict, ports: FakePorts, llm: FakeLLM | None = None):
+    pipeline = Pipeline(ports=ports, llm=llm or FakeLLM(), settings=get_settings())
+    return asyncio.run(pipeline.run(event))
+
+
+def test_damaged_photo_green_replacement_closed():
+    """场景1：破损+图片+窗口内 → R5 命中 → green → 自动补发 → closed。"""
+    ports = FakePorts()
+    state = run(
+        make_event(text=CRACKED_MSG, order_hint="113-1234567-8901234",
+                   attachments=[{"type": "image", "uri": "s3://mock/cracked.jpg", "sha256": "h1"}]),
+        ports,
+    )
+    assert state["case"].status == CaseStatus.CLOSED
+    assert state["band"] == RiskBand.GREEN
+    assert state["verdict"].liability.value == "seller"
+    assert ("replacement", {"order_id": "113-1234567-8901234", "sku": "SKU-A1"}) in ports.calls
+    assert ("send_message", {"order_id": "113-1234567-8901234"}) in ports.calls
+
+
+def test_stalled_lost_green_refund():
+    """场景2：物流停滞7天（德语，需翻译）→ R2 → green → 自动退款。"""
+    ports = FakePorts()
+    state = run(make_event(text=DE_LOST_TEXT, order_hint="113-4455667-8901234"), ports)
+    assert state["case"].status == CaseStatus.CLOSED
+    assert state["verdict"].issue_type.value == "lost"
+    assert state["verdict"].liability.value == "seller"
+    assert ("refund", {"order_id": "113-4455667-8901234", "amount": 32.5}) in ports.calls
+
+
+def test_high_value_red_awaiting_human():
+    """场景3：$189+威胁差评+模糊图 → G1 → red → 转人工（交接包）。"""
+    ports = FakePorts()
+    state = run(
+        make_event(
+            text=("This keyboard was already broken when it arrived. I want a full refund of $189 "
+                  "or I will leave a 1-star review and file an A-to-Z claim."),
+            order_hint="113-3344556-7890123",
+            attachments=[{"type": "image", "uri": "s3://mock/blurry.jpg", "sha256": "h2"}],
+            buyer={"a2z_count_90d": 0, "refund_rate_90d": 0.05},
+        ),
+        ports,
+    )
+    assert state["case"].status == CaseStatus.AWAITING_HUMAN
+    assert state["band"] == RiskBand.RED
+    assert "G1" in state["gates"]
+    # 签收 14 天后报破损 → late_damage_report → R5 不命中，走 LLM/人工；G1 金额闸门必红
+    assert state["handoff"]["suggested_action"] in ("replacement", "escalate")
+    assert ports.calls == []  # 未执行任何自动动作
+
+
+def test_delivered_but_claimed_lost_yellow():
+    """场景4：已签收+签收证明+买家称未收到 → R1 争议 → yellow → 人工。"""
+    ports = FakePorts()
+    state = run(
+        make_event(
+            text="Tracking says delivered on June 1 but I never received the package. My neighbor checked, nothing at my door.",
+            order_hint="113-5566778-9012345",
+        ),
+        ports,
+    )
+    assert state["case"].status == CaseStatus.AWAITING_HUMAN
+    assert state["band"] == RiskBand.YELLOW
+    assert state["verdict"].liability.value == "buyer"
+    assert ports.calls == []
+
+
+def test_no_order_escalated_with_handoff():
+    """场景5：无订单号（法语邮件）→ 订单查无 → escalated + 交接包（禁止猜测）。"""
+    ports = FakePorts()
+    state = run(make_event(text="Bonjour, je n'ai jamais recu mon colis. C'est scandaleux, remboursez-moi !"), ports)
+    assert state["case"].status == CaseStatus.ESCALATED
+    assert state["error"] == "order_not_found"
+    assert state["handoff"] is not None
+
+
+def test_replacement_no_stock_escalates_to_refund_suggestion():
+    """场景6：补发无库存 → 执行失败 → 转人工建议退款。"""
+    ports = FakePorts(out_of_stock_skus={"SKU-A1"})
+    state = run(
+        make_event(text=CRACKED_MSG, order_hint="113-1234567-8901234",
+                   attachments=[{"type": "image", "uri": "s3://mock/cracked.jpg", "sha256": "h1"}]),
+        ports,
+    )
+    assert state["case"].status == CaseStatus.AWAITING_HUMAN
+    assert state["error"] == "replacement_failed"
+    assert "suggest_refund" in state["handoff"].get("risk_flags", []) or state["handoff"].get("suggested_action") == "refund"
+
+
+def test_rule_miss_llm_fallback_escalates():
+    """场景7：规则未命中（正常妥投无异常）→ LLM 兜底（stub 返回 escalate）→ 转人工。"""
+    ports = FakePorts()
+    state = run(
+        make_event(text="The item is okay but I changed my mind, can I return it? It arrived yesterday.",
+                   order_hint="113-1234567-8901234"),
+        ports,
+    )
+    assert state["verdict"].source == "llm"
+    assert state["case"].status == CaseStatus.AWAITING_HUMAN
+    assert ports.calls == []

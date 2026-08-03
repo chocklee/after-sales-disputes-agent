@@ -32,9 +32,60 @@ def _load(name: str) -> list[dict[str, Any]]:
         return json.load(f)
 
 
+# ---------- fixtures 时间保鲜 ----------
+# fixtures 是静态日期（2025-06），若系统时间已远，未妥投轨迹会被误判为"停滞 7 天"。
+# 加载时把所有 ISO 时间戳整体平移到最近（保持相对间隔），使判定不受日期过期影响。
+
+_TIME_KEYS = {"purchased_at", "occurred_at", "sent_at", "filed_at", "response_deadline"}
+
+
+def _all_ts(obj: Any, out: list[datetime]) -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in _TIME_KEYS and isinstance(v, str):
+                try:
+                    out.append(datetime.fromisoformat(v.replace("Z", "+00:00")))
+                except ValueError:
+                    pass
+            else:
+                _all_ts(v, out)
+    elif isinstance(obj, list):
+        for x in obj:
+            _all_ts(x, out)
+
+
+def _shift_timestamps(data: Any) -> None:
+    stamps: list[datetime] = []
+    _all_ts(data, stamps)
+    if not stamps:
+        return
+    delta = datetime.now(timezone.utc) - max(stamps)
+    if delta.total_seconds() < 3600:
+        return  # 已足够新
+
+    def shift(obj: Any) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k in _TIME_KEYS and isinstance(v, str):
+                    try:
+                        obj[k] = (datetime.fromisoformat(v.replace("Z", "+00:00")) + delta).isoformat()
+                    except ValueError:
+                        pass
+                else:
+                    shift(v)
+        elif isinstance(obj, list):
+            for x in obj:
+                shift(x)
+
+    shift(data)
+
+
 ORDERS: list[dict[str, Any]] = _load("orders.json")
+_shift_timestamps(ORDERS)
 SHIPMENTS: list[dict[str, Any]] = _load("shipments.json")
+_shift_timestamps(SHIPMENTS)
 MESSAGES: list[dict[str, Any]] = _load("messages.json")
+_shift_timestamps(MESSAGES)
 
 # 幂等模拟：已执行的退款/已发送消息（内存，重启即清空，真实实现落库）
 _REFUNDS: dict[str, dict[str, Any]] = {}
@@ -72,6 +123,15 @@ def get_tracking(tracking_number: str) -> dict[str, Any]:
         if s["tracking_number"] == tracking_number:
             return s
     raise HTTPException(status_code=404, detail="Tracking not found")
+
+
+@app.get("/tracking/by-order/{order_number}")
+def get_tracking_by_order(order_number: str) -> dict[str, Any]:
+    """按订单号查轨迹（connector 证据收集用）"""
+    for s in SHIPMENTS:
+        if s["order_number"] == order_number:
+            return s
+    raise HTTPException(status_code=404, detail="Tracking not found for order")
 
 
 # ---------- 站内信（对齐 SP-API Messaging） ----------
@@ -142,6 +202,7 @@ def list_returns() -> dict[str, Any]:
 # ---------- A-to-Z 索赔（时限扫描/辩护函/高优先级队列测试用） ----------
 
 CLAIMS: list[dict[str, Any]] = _load("claims.json")
+_shift_timestamps(CLAIMS)
 
 
 @app.get("/claims")
