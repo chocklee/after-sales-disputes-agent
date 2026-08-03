@@ -56,7 +56,8 @@ async def check_sources(session_factory, sources: list[dict]) -> dict:
 
 
 async def main(file: str) -> int:
-    sources = json.loads(Path(file).read_text(encoding="utf-8"))
+    data = json.loads(Path(file).read_text(encoding="utf-8"))
+    sources = data.get("sources", data)  # 兼容 {sources: [...]} 结构
     settings = Settings(_env_file=None)
     engine = create_engine(settings.database_url)
     session_factory = create_session_factory(engine)

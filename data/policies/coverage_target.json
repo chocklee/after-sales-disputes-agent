@@ -1,0 +1,5 @@
+{
+  "_说明": "期望覆盖矩阵：每个站点应具备的政策类型。缺失会在 make policy-coverage 中提示。",
+  "amazon_us": ["return_policy", "a2z_policy", "category_rule"],
+  "amazon_de": ["return_policy", "a2z_policy"]
+}

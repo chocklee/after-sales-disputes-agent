@@ -25,6 +25,8 @@ async def ingest_policies(
     """入库政策条款，返回新增条数（幂等：policy_id 已存在则跳过）。"""
     inserted = 0
     for p in policies:
+        if "_说明" in p or "_template" in p:
+            continue  # 模板/说明条目跳过，防误入库
         policy_id = p["policy_id"]
         # 查询 + 写入同一事务（避免嵌套 begin）
         async with session_factory() as session:

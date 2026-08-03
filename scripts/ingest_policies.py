@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from asda_core.config import Settings, get_settings
-from asda_rag import EmbeddingClient, ingest_policies, load_policies_file
+from asda_rag import EmbeddingClient, format_report, ingest_policies, load_policies_file, validate_policies
 from asda_repo import create_engine, create_session_factory
 
 DEFAULT_FILE = Path("data/fixtures/policies.json")
@@ -24,6 +24,14 @@ async def main(file: str) -> int:
     session_factory = create_session_factory(engine)
     try:
         policies = load_policies_file(file)
+        report = validate_policies(policies)
+        print(format_report(report))
+        if not report.is_valid:
+            print("❌ 校验未通过，拒绝入库（修复后重试）")
+            return 1
+        if args.dry_run:
+            print("（dry-run：校验通过，未入库）")
+            return 0
         embedder = EmbeddingClient(get_settings())
         mode = "真实 embedding" if embedder._client is not None else "hash 向量（未配置 key）"
         inserted = await ingest_policies(session_factory, policies, embedder)
@@ -36,5 +44,6 @@ async def main(file: str) -> int:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--file", default=str(DEFAULT_FILE))
+    parser.add_argument("--dry-run", action="store_true", help="只校验不入库")
     args = parser.parse_args()
     sys.exit(asyncio.run(main(args.file)))

@@ -42,6 +42,14 @@ api:
 fetch-policy:
 	$(VENV)/python scripts/fetch_policy.py --help
 
+## 政策校验（入库前自动执行；也可单独跑）
+policy-validate:
+	$(VENV)/python scripts/ingest_policies.py --dry-run
+
+## 政策覆盖率统计（实际 vs 期望矩阵）
+policy-coverage:
+	$(VENV)/python scripts/policy_coverage.py
+
 ## 政策变更检查（sources.json；有变更退出码非零）
 policy-check:
 	$(VENV)/python scripts/policy_sync.py

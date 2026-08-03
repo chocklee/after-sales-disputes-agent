@@ -1,0 +1,12 @@
+{
+  "_说明": "政策模板：复制本文件为 drafts/xxx.json 后填写真实字段。_说明 键会被忽略；入库前会校验（scripts 内 validate），errors 阻断。policy_id 用官方章节号或 站点-类型-序号 自建编号，保持唯一。",
+  "policy_id": "amz-us-return-5.1",
+  "marketplace": "amazon_us",
+  "doc_type": "return_policy",
+  "category": null,
+  "version": 1,
+  "content": "从官方政策页复制原文，至少 50 字。示例：Items that arrive damaged, defective, or materially different from the listing may be returned for a full refund or replacement within 30 days of delivery.",
+  "effective_from": "2025-01-01",
+  "effective_to": null,
+  "source_url": "https://sellercentral.amazon.com/help（官方政策页）"
+}
