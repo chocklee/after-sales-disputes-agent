@@ -38,6 +38,14 @@ env:
 api:
 	$(VENV)/python -m uvicorn asda_api.main:app --port 8000
 
+## 抓取政策页 → 待审核草稿（用法见脚本）
+fetch-policy:
+	$(VENV)/python scripts/fetch_policy.py --help
+
+## 政策变更检查（sources.json；有变更退出码非零）
+policy-check:
+	$(VENV)/python scripts/policy_sync.py
+
 ## 政策入库（RAG，需先 make infra + make migrate）
 ingest-policies:
 	$(VENV)/python scripts/ingest_policies.py

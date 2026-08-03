@@ -1,0 +1,24 @@
+"""政策源清单：定期检查（policy_sync --check）抓取哪些页面。
+
+⚠️ 占位 URL 需替换为真实官方政策页（卖家后台帮助中心 → 对应政策条目）。
+policy_id 应与库中一致（变更检测按此比对）。
+"""
+
+[
+  {
+    "policy_id": "amz-us-return-5.1",
+    "url": "https://example.com/amazon-us-return-policy",
+    "marketplace": "amazon_us",
+    "doc_type": "return_policy",
+    "category": null,
+    "note": "替换为卖家后台官方退货政策页 URL"
+  },
+  {
+    "policy_id": "amz-us-a2z-3.2",
+    "url": "https://example.com/amazon-us-a2z-policy",
+    "marketplace": "amazon_us",
+    "doc_type": "a2z_policy",
+    "category": null,
+    "note": "替换为 A-to-Z 担保政策页 URL"
+  }
+]
