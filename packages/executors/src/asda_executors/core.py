@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
+from asda_core.logging import get_logger, kv
 from asda_core.templates import TemplateStore
 
 
@@ -86,6 +87,9 @@ def idempotency_key(case_id: UUID, action_type: str, params: dict[str, Any]) -> 
     return f"{case_id}:{action_type}:{fingerprint}"
 
 
+logger = get_logger("asda.executor")
+
+
 class Executor:
     """统一动作执行入口（agent 流水线 / 人工复核共用）。"""
 
@@ -118,6 +122,7 @@ class Executor:
         existing = await self.repo.get_by_key(key)
         if existing is not None:
             # 幂等命中：不重复执行（并发/重放防护）
+            logger.info(f"action.idempotent {kv(case_id=case.id, action=action_type, status=existing.get('status'))}")
             return ActionResult(
                 action_id=existing["id"],
                 action_type=action_type,
@@ -146,16 +151,19 @@ class Executor:
                 await self.repo.mark(
                     record["id"], status="success", payload=result, attempt_count=attempt
                 )
+                logger.info(f"action.succeeded {kv(case_id=case.id, action=action_type, attempts=attempt, action_id=str(record['id']))}")
                 return ActionResult(
                     action_id=record["id"], action_type=action_type, status="success",
                     payload=result, attempt_count=attempt, record=record,
                 )
             except Exception as e:  # noqa: BLE001 —— 渠道失败统一走重试/转人工
                 last_error = f"{type(e).__name__}: {e}"
+                logger.warning(f"action.retry {kv(case_id=case.id, action=action_type, attempt=attempt, error=last_error)}")
                 if attempt < self.max_attempts:
                     await asyncio.sleep(self.retry_base * (2 ** (attempt - 1)))
 
         await self.repo.mark(record["id"], status="failed", error=last_error, attempt_count=self.max_attempts)
+        logger.error(f"action.failed {kv(case_id=case.id, action=action_type, attempts=self.max_attempts, error=last_error)}")
         return ActionResult(
             action_id=record["id"], action_type=action_type, status="failed",
             error=last_error, attempt_count=self.max_attempts, record=record,

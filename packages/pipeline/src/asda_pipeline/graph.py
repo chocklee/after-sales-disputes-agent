@@ -21,6 +21,7 @@ from uuid import uuid4
 
 from asda_core.config import Settings, get_settings
 from asda_core.enums import CaseStatus, Channel, EvidenceType, RiskBand
+from asda_core.logging import get_logger, kv
 from asda_core.models import Case, Verdict
 from asda_executors import Executor, MemoryActionRepository
 from asda_risk import decide_band, hard_gates, risk_score
@@ -30,6 +31,8 @@ from langgraph.graph import END, StateGraph
 from asda_pipeline.evidence import EvidenceBundle, compute_evidence_score, damage_report_delay_days
 from asda_pipeline.ports import EvidencePorts, LLMPorts
 from asda_pipeline.templates import TemplateStore
+
+logger = get_logger("asda.pipeline")
 
 ORDER_RE = re.compile(r"\d{3}-\d{7}-\d{7}")
 
@@ -95,9 +98,11 @@ class Pipeline:
             persisted = await self.repo.create(case)
             if persisted.id != case.id:  # 幂等命中（已存在）
                 if persisted.status in (CaseStatus.CLOSED, CaseStatus.ESCALATED, CaseStatus.AWAITING_HUMAN):
+                    logger.info(f"case.deduplicated {kv(case_id=case.id, status=persisted.status.value, ref=case.channel_ref)}")
                     # 终态重复事件：短路，不重复处理（IMPLEMENTATION.md §6.9 去重）
                     return {"case": persisted, "skip": True}
                 case = persisted  # 处理中：并入已有 case 继续
+        logger.info(f"case.created {kv(case_id=case.id, channel=case.channel.value, ref=case.channel_ref, order=case.order_number)}")
         return {"case": case}
 
     async def collect_evidence(self, state: PipelineState) -> dict[str, Any]:
@@ -152,6 +157,8 @@ class Pipeline:
         case.add_evidence(EvidenceType.ORDER_SNAPSHOT, order)
         if logistics is not None:
             case.add_evidence(EvidenceType.LOGISTICS_EVENT, logistics.model_dump())
+        anomalies = [a.type for a in logistics.anomalies] if logistics else []
+        logger.info(f"evidence.collected {kv(case_id=case.id, order=order_number, tracking=bool(logistics), anomalies=anomalies)}")
         return {"bundle": bundle}
 
     async def adjudicate(self, state: PipelineState) -> dict[str, Any]:
@@ -183,6 +190,7 @@ class Pipeline:
                     marketplace=order.get("marketplace", "amazon_us"),
                     category=category,
                 )
+            logger.info(f"adjudicate.llm {kv(case_id=case.id, rag_hits=len(policy_chunks), marketplace=order.get('marketplace', 'amazon_us'))}")
             llm_result = await self.llm.adjudicate(
                 marketplace=order.get("marketplace", "amazon_us"),
                 buyer_message_en=text,
@@ -208,6 +216,12 @@ class Pipeline:
         case.liability = verdict.liability
         for cit in verdict.policy_citations:
             case.add_evidence(EvidenceType.POLICY_CITATION, {"policy_id": cit.policy_id, "relevance": cit.relevance})
+        citations = [c.policy_id for c in verdict.policy_citations]
+        logger.info(
+            "verdict " + kv(case_id=case.id, source=verdict.source, issue=verdict.issue_type.value,
+                            liability=verdict.liability.value, action=verdict.suggested_action,
+                            confidence=verdict.confidence, citations=citations)
+        )
         return {"verdict": verdict}
 
     async def risk_score(self, state: PipelineState) -> dict[str, Any]:
@@ -253,6 +267,7 @@ class Pipeline:
 
         case.risk_score = round(score, 3)
         case.risk_band = band
+        logger.info(f"risk.scored {kv(case_id=case.id, score=round(score, 3), band=band.value, gates=gates)}")
         return {"band": band, "gates": gates}
 
     async def execute_actions(self, state: PipelineState) -> dict[str, Any]:
@@ -274,6 +289,10 @@ class Pipeline:
 
         # 统一执行器：幂等键 + actions 落库 + 重试（IMPLEMENTATION.md §6.6）
         result = await self.executor.execute(case, verdict.suggested_action, params=params, actor="agent")
+        logger.info(
+            "action.executed " + kv(case_id=case.id, action=verdict.suggested_action, status=result.status,
+                                    attempts=result.attempt_count, error=result.error, action_id=str(result.action_id))
+        )
         if result.status == "failed":
             # 无库存/补发失败 → 转人工，建议退款（保留原语义）
             error = "replacement_failed" if verdict.suggested_action == "replacement" else f"action_failed:{verdict.suggested_action}"
@@ -314,6 +333,7 @@ class Pipeline:
         case.handoff = handoff
         if self.repo is not None:
             await self.repo.update(case)
+        logger.info(f"case.escalated {kv(case_id=case.id, status=case.status.value, error=error, gates=state.get('gates'))}")
         return {"handoff": handoff}
 
     # ---------- 路由 ----------

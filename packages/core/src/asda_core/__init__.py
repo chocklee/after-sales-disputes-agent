@@ -11,6 +11,7 @@ from asda_core.enums import (
     Liability,
     RiskBand,
 )
+from asda_core.logging import get_logger, kv, setup_logging
 from asda_core.models import Case, EvidenceItem, PolicyCitation, Verdict
 from asda_core.state_machine import IllegalTransitionError, can_transition, transition
 
@@ -29,6 +30,9 @@ __all__ = [
     "RiskBand",
     "Verdict",
     "can_transition",
+    "get_logger",
+    "kv",
+    "setup_logging",
     "get_settings",
     "transition",
 ]

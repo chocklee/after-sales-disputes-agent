@@ -31,6 +31,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    # --- 日志 ---
+    log_level: str = "INFO"  # DEBUG | INFO | WARNING | ERROR
+
     # --- LLM（真实 API，用户提供 key） ---
     llm_provider: str = "langchain"  # langchain（默认，统一客户端）| openai（兼容直连）| 其他
     llm_api_key: str = ""
