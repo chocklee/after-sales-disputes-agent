@@ -58,5 +58,15 @@
     "effective_from": "2025-01-01",
     "effective_to": null,
     "content": "Gemäß EU-Verbraucherrecht haben Käufer ein 14-tägiges Widerrufsrecht. Für beschädigte oder defekte Artikel ist der Verkäufer verpflichtet, Ersatz oder Erstattung zu leisten."
+  },
+  {
+    "policy_id": "amz-us-undeliverable-6.1",
+    "marketplace": "amazon_us",
+    "doc_type": "return_policy",
+    "category": null,
+    "version": 1,
+    "effective_from": "2025-01-01",
+    "effective_to": null,
+    "content": "If a package is undeliverable and returned to the seller, the seller must refund the buyer in full. The seller is not responsible for a refund when the buyer provided an incorrect or incomplete address, or refused delivery; in those cases the seller may charge the buyer for return shipping or require the buyer to pay for re-shipment. When the return was caused by carrier error, the seller may file a claim with the carrier for reimbursement of the item value and shipping cost."
   }
 ]

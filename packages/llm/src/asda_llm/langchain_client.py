@@ -52,6 +52,7 @@ class _SignalsOut(BaseModel):
     报告破损: bool = False
     退货意愿: bool = False
     address_error: bool = False
+    拒收: bool = False
     threatens_review: bool = False
     issue_hint: str = ""
 

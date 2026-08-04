@@ -149,7 +149,7 @@ const ANOMALY_LABEL = {
 };
 const SIGNAL_LABEL = {
   reports_lost: "声称未收到", "报告破损": "报告破损", "退货意愿": "退货意愿",
-  address_error: "地址错误", threatens_review: "威胁差评/投诉",
+  address_error: "地址错误", "拒收": "拒收", threatens_review: "威胁差评/投诉",
 };
 const LLM_TOOL_LABEL = {
   translate: "翻译", analyze_signals: "意图信号抽取", adjudicate: "LLM 裁决",

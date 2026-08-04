@@ -43,7 +43,7 @@ class MinimalStubLLM:
 
     async def analyze_signals(self, text: str) -> dict[str, Any]:
         return {"reports_lost": False, "报告破损": False, "退货意愿": False,
-                "address_error": False, "threatens_review": False, "issue_hint": ""}
+                "address_error": False, "拒收": False, "threatens_review": False, "issue_hint": ""}
 
     async def extract_policy_query(self, buyer_message_en: str, category: str | None = None) -> dict[str, Any]:
         return {"query": buyer_message_en[:80], "category_hint": category}

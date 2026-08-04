@@ -108,6 +108,7 @@ class FakeLLM:
             "报告破损": any(k in low for k in ["broken", "damaged", "crack", "defective", "stitching"]),
             "退货意愿": any(k in low for k in ["want to return", "return it", "refund please", "退货"]),
             "address_error": "address" in low and any(k in low for k in ["wrong", "old", "outdated", "error", "mistake"]),
+            "拒收": any(k in low for k in ["refused the package", "refused delivery", "refused to accept", "拒绝签收", "拒收"]),
             "threatens_review": any(k in low for k in ["feedback", "everyone should know", "scam", "file a claim"]),
             "issue_hint": "stub",
         }

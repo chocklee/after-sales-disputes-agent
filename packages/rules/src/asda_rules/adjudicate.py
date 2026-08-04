@@ -82,6 +82,24 @@ def adjudicate_by_rules(inp: RuleInput) -> Verdict | None:
         return _verdict(IssueType.LOST, Liability.BUYER, "investigate", "amz-us-a2z-3.2",
                         "已签收且有签收证明但买家称未收到：争议，发送签收证据并转人工", needs_human=True)
 
+    # R7: 包裹退回寄件人（终态）→ 按退回原因细分（先于 R2/R3 通用物流异常）
+    if inp.has_anomaly("returned_to_sender"):
+        # 7a: 买家地址错误 → 买家责任（重新派送需买家付运费）
+        if inp.buyer_address_error:
+            return _verdict(IssueType.NOT_AS_DESCRIBED, Liability.BUYER, "reject", "amz-us-return-4.2",
+                            "退回因买家地址错误：买家责任，拒绝退款；重新派送需买家承担运费")
+        # 7b: 买家拒收/拒绝签收 → 买家责任（提供退回轨迹证据）
+        if inp.buyer_refused:
+            return _verdict(IssueType.NOT_AS_DESCRIBED, Liability.BUYER, "reject", "amz-us-return-4.2",
+                            "买家拒收导致退回：买家责任，拒绝退款（附退回轨迹证据）")
+        # 7c: 运输中破损退回 → 卖家责任退款 + 可向物流索赔
+        if inp.buyer_reports_damage:
+            return _verdict(IssueType.DAMAGED, Liability.SELLER, "refund", "amz-us-return-5.1",
+                            "运输破损导致退回：卖家责任，退款后可向物流索赔", needs_human=True)
+        # 7d: 其余（物流原因/无法投递）→ 卖家责任，人工确认退款（验货后执行）
+        return _verdict(IssueType.OTHER, Liability.SELLER, "refund", "amz-us-undeliverable-6.1",
+                        "无法投递退回（非买家原因）：卖家责任退款（验货后执行），可向物流索赔", needs_human=True)
+
     # R2: 物流异常（无揽收/停滞）+ 在途 → 卖家/物流责任
     if (inp.has_anomaly("no_pickup_48h") or inp.has_anomaly("stalled_7d")) and not L.delivered:
         return _verdict(IssueType.LOST, Liability.SELLER, "refund", "amz-us-a2z-3.2",

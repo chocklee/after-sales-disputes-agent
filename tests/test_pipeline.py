@@ -439,3 +439,55 @@ def test_email_no_order_llm_replies_and_sends():
     # LLM 调用轨迹：draft_email_reply
     tools = [e.payload["tool"] for e in state["case"].evidence if e.evidence_type == EvidenceType.LLM_CALL]
     assert "draft_email_reply" in tools
+
+
+# ---------- R7 退回寄件人（fixture：113-6677889-0123456，UPS returned） ----------
+
+def test_r7_returned_address_error_rejected():
+    """退回 + 买家承认地址错误 → R7a 买家责任拒绝（reject 自动发送）。"""
+    ports = FakePorts()
+    state = run(
+        make_event(text="I typed my address wrong, sorry. The package was returned to you.",
+                   order_hint="113-6677889-0123456"),
+        ports,
+    )
+    signals = next(e for e in state["case"].evidence if e.evidence_type == EvidenceType.SIGNAL_ANALYSIS)
+    assert signals.payload.get("address_error") is True
+    assert state["verdict"].source == "rule"
+    assert state["verdict"].liability.value == "buyer"
+    assert state["verdict"].suggested_action == "reject"
+    assert "地址错误" in state["verdict"].reason_zh
+    assert state["case"].status == CaseStatus.CLOSED  # reject 自动执行
+    assert ("send_message", {"order_id": "113-6677889-0123456"}) in ports.calls
+
+
+def test_r7_returned_refused_rejected():
+    """退回 + 买家拒收 → R7b 买家责任拒绝（拒收信号走正则快路径）。"""
+    ports = FakePorts()
+    state = run(
+        make_event(text="I refused the package at the door, I don't want it anymore.",
+                   order_hint="113-6677889-0123456"),
+        ports,
+    )
+    signals = next(e for e in state["case"].evidence if e.evidence_type == EvidenceType.SIGNAL_ANALYSIS)
+    assert signals.payload.get("拒收") is True
+    assert state["verdict"].source == "rule"
+    assert state["verdict"].liability.value == "buyer"
+    assert state["verdict"].suggested_action == "reject"
+    assert "拒收" in state["verdict"].reason_zh
+
+
+def test_r7_returned_no_buyer_fault_awaiting_human_refund():
+    """退回且无买家原因 → R7d 卖家责任退款，人工确认（验货后执行）。"""
+    ports = FakePorts()
+    state = run(
+        make_event(text="Where is my package? It has been a month.",
+                   order_hint="113-6677889-0123456"),
+        ports,
+    )
+    assert state["verdict"].source == "rule"
+    assert state["verdict"].liability.value == "seller"
+    assert state["verdict"].suggested_action == "refund"
+    assert state["verdict"].policy_citations[0].policy_id == "amz-us-undeliverable-6.1"
+    assert state["case"].status == CaseStatus.AWAITING_HUMAN
+    assert ports.calls == []  # 未自动退款（人工确认）

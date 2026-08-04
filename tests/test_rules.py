@@ -115,3 +115,56 @@ def test_no_rule_hit_returns_none():
         [ev("picked_up", 2), ev("delivered", 1, proof={"signature": "X"})], now=NOW
     )
     assert adjudicate_by_rules(RuleInput(analysis)) is None
+
+
+# ---------- R7 退回寄件人决策表 ----------
+
+def _returned_analysis():
+    """退回轨迹：地址错误派送失败 → Returned to sender（触发 returned_to_sender + delivery_failed）。"""
+    return analyze_shipment(
+        [
+            ev("picked_up", 9),
+            ev("exception", 6, proof={"reason": "Incorrect address provided by buyer"}),
+            ev("exception", 3, proof={"reason": "Returned to sender"}),
+        ],
+        now=NOW,
+    )
+
+
+def test_r7a_returned_address_error_buyer():
+    """7a：退回 + 买家地址错误 → 买家责任拒绝（重新派送需买家付运费）。"""
+    verdict = adjudicate_by_rules(RuleInput(_returned_analysis(), buyer_address_error=True))
+    assert verdict is not None
+    assert verdict.liability == Liability.BUYER
+    assert verdict.suggested_action == "reject"
+    assert "地址错误" in verdict.reason_zh
+
+
+def test_r7b_returned_refused_buyer():
+    """7b：退回 + 买家拒收 → 买家责任拒绝（附退回轨迹证据）。"""
+    verdict = adjudicate_by_rules(RuleInput(_returned_analysis(), buyer_refused=True))
+    assert verdict is not None
+    assert verdict.liability == Liability.BUYER
+    assert verdict.suggested_action == "reject"
+    assert "拒收" in verdict.reason_zh
+
+
+def test_r7c_returned_damaged_seller_refund():
+    """7c：退回 + 运输破损 → 卖家责任退款（人工确认，验货后执行）。"""
+    verdict = adjudicate_by_rules(RuleInput(_returned_analysis(), buyer_reports_damage=True))
+    assert verdict is not None
+    assert verdict.issue_type == IssueType.DAMAGED
+    assert verdict.liability == Liability.SELLER
+    assert verdict.suggested_action == "refund"
+    assert verdict.needs_human is True
+
+
+def test_r7d_returned_undeliverable_seller_refund():
+    """7d：退回且无买家原因 → 卖家责任退款 + 政策引用（无法投递条款）+ 人工确认。"""
+    verdict = adjudicate_by_rules(RuleInput(_returned_analysis()))
+    assert verdict is not None
+    assert verdict.liability == Liability.SELLER
+    assert verdict.suggested_action == "refund"
+    assert verdict.needs_human is True
+    assert verdict.policy_citations[0].policy_id == "amz-us-undeliverable-6.1"
+    assert "无法投递" in verdict.reason_zh
