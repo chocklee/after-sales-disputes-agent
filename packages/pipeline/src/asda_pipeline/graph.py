@@ -307,18 +307,31 @@ class Pipeline:
             if self.rag is not None:
                 items = order.get("items") or []
                 category = items[0].get("category") if items else None
+                # 先用 LLM 提炼检索 query（问题类型+商品信息），不直接用买家消息原文检索（召回更准）
+                t0 = time.perf_counter()
+                query_text = text[:300]  # 提炼失败降级：原文截断
+                try:
+                    refined = await self.llm.extract_policy_query(text, category)
+                    query_text = (refined.get("query") or "").strip() or text[:300]
+                    if refined.get("category_hint"):
+                        category = refined["category_hint"]
+                    self._trace_llm(case, "extract_policy_query",
+                                    {"text": text[:200], "query": query_text[:200], "category_hint": category},
+                                    (time.perf_counter() - t0) * 1000, input=text, output=refined)
+                except Exception:
+                    self._trace_llm(case, "extract_policy_query", {"error": "failed"}, 0, ok=False, input=text)
                 t0 = time.perf_counter()
                 policy_chunks = await self.rag.retrieve(
-                    text[:300],
+                    query_text,
                     marketplace=order.get("marketplace", "amazon_us"),
                     category=category,
                 )
                 self._trace_llm(case, "rag.retrieve",
-                                {"query": text[:200], "marketplace": order.get("marketplace", "amazon_us"),
+                                {"query": query_text[:200], "marketplace": order.get("marketplace", "amazon_us"),
                                  "category": category, "hits": len(policy_chunks),
                                  "policy_ids": [c.get("policy_id") for c in policy_chunks]},
                                 (time.perf_counter() - t0) * 1000,
-                                input={"query": text[:300], "marketplace": order.get("marketplace", "amazon_us"), "category": category},
+                                input={"query": query_text, "marketplace": order.get("marketplace", "amazon_us"), "category": category},
                                 output=policy_chunks)
             logger.info(f"adjudicate.llm {kv(case_id=case.id, rag_hits=len(policy_chunks), marketplace=order.get('marketplace', 'amazon_us'))}")
             t0 = time.perf_counter()

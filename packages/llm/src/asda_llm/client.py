@@ -141,6 +141,14 @@ class LLMClient:
         raw = await self._chat(self._prompts.get("signals"), text)
         return self._parse_json(raw)
 
+    # ---------- 政策检索 query 提炼 ----------
+
+    async def extract_policy_query(self, buyer_message_en: str, category: str | None = None) -> dict[str, Any]:
+        """从买家消息提炼 RAG 检索词（不直接用原文检索，召回更准）。"""
+        user = {"买家消息": buyer_message_en, "订单类目": category or "未知"}
+        raw = await self._chat(self._prompts.get("policy_query"), json.dumps(user, ensure_ascii=False))
+        return self._parse_json(raw)
+
     # ---------- 实体抽取兜底 ----------
 
     async def extract_order(self, text: str) -> dict[str, Any]:

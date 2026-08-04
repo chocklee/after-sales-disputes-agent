@@ -119,6 +119,7 @@ const SIGNAL_LABEL = { reports_lost: "声称未收到", address_error: "地址�
 const LLM_TOOL_LABEL = {
   translate: "翻译", analyze_signals: "意图信号抽取", adjudicate: "LLM 裁决",
   "rag.retrieve": "政策检索 (RAG)", analyze_image: "图片分析",
+  extract_policy_query: "政策检索词提炼",
 };
 
 function fmtTime(s) {

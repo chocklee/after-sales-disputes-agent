@@ -38,6 +38,9 @@ class MinimalStubLLM:
     async def analyze_signals(self, text: str) -> dict[str, Any]:
         return {"reports_lost": False, "address_error": False, "threatens_review": False, "issue_hint": ""}
 
+    async def extract_policy_query(self, buyer_message_en: str, category: str | None = None) -> dict[str, Any]:
+        return {"query": buyer_message_en[:80], "category_hint": category}
+
     async def adjudicate(self, **kwargs: Any) -> Verdict:
         return Verdict(issue_type="other", liability="undetermined", confidence=0.3,
                        suggested_action="escalate", needs_human=True,

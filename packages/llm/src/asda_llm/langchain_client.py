@@ -54,6 +54,13 @@ class _SignalsOut(BaseModel):
     issue_hint: str = ""
 
 
+class _PolicyQueryOut(BaseModel):
+    """政策检索 query 提炼输出。"""
+
+    query: str = ""
+    category_hint: str | None = None
+
+
 class LangChainLLMClient:
     """LangChain 统一客户端。构造需要 Settings（ASDA_LLM_API_KEY）。"""
 
@@ -109,6 +116,26 @@ class LangChainLLMClient:
         # 本方法即 LLM 裁决，强制标记来源，避免"LLM 判定显示成规则引擎"。
         result.source = "llm"
         return result
+
+    # ---------- 政策检索 query 提炼 ----------
+
+    async def extract_policy_query(self, buyer_message_en: str, category: str | None = None) -> dict[str, Any]:
+        """从买家消息提炼 RAG 检索词（不直接用原文检索，召回更准）。"""
+        structured = self._chat.with_structured_output(_PolicyQueryOut)
+        result = await structured.ainvoke(
+            [
+                SystemMessage(content=self._prompts.get("policy_query")),
+                HumanMessage(
+                    content=json.dumps(
+                        {"买家消息": buyer_message_en, "订单类目": category or "未知"},
+                        ensure_ascii=False,
+                    )
+                ),
+            ]
+        )
+        if not isinstance(result, _PolicyQueryOut):
+            raise LLMError(f"政策 query 提炼结构化输出类型异常: {type(result)}")
+        return result.model_dump()
 
     # ---------- 图片分析 ----------
 

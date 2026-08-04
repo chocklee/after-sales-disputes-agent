@@ -294,3 +294,40 @@ def test_needs_translation_detects_foreign_language():
     assert not _needs_translation("I received the package yesterday, thank you so much!")
     assert not _needs_translation("The item is broken, please send a replacement as soon as possible.")
     assert not _needs_translation("Tracking says delivered on June 1 but I never received it.")
+
+
+def test_rag_query_refined_by_llm_before_retrieve():
+    """政策检索前先 LLM 提炼 query：retrieve 收到的是提炼词而非买家消息原文。"""
+
+    class RefineLLM(FakeLLM):
+        async def extract_policy_query(self, buyer_message_en: str, category: str | None = None) -> dict:
+            return {"query": "damaged item replacement policy", "category_hint": category}
+
+    class FakeRag:
+        def __init__(self):
+            self.last_query = None
+
+        async def retrieve(self, query, *, marketplace, category):
+            self.last_query = query
+            return [{"chunk_id": "c1", "policy_id": "amz-us-return-5.1",
+                     "content": "damaged items may be returned", "score": 0.8}]
+
+        async def get_by_policy_id(self, policy_id: str) -> str | None:
+            return "damaged items may be returned"
+
+    ports = FakePorts()
+    rag = FakeRag()
+    pipeline = Pipeline(ports=ports, llm=RefineLLM(), settings=get_settings(), rag=rag)
+    state = asyncio.run(pipeline.run(make_event(
+        text="The phone case arrived broken with a crack on the corner, can you send a replacement?",
+        order_hint="113-1234567-8901234",
+    )))
+    # 规则未命中 → 先提炼再检索：rag 收到的 query 是提炼结果，不是原文
+    assert rag.last_query == "damaged item replacement policy"
+    # 调用轨迹里有提炼记录（辅助调用）
+    tools = [e.payload["tool"] for e in state["case"].evidence if e.evidence_type == EvidenceType.LLM_CALL]
+    assert "extract_policy_query" in tools
+    assert "rag.retrieve" in tools
+    refined = next(e.payload for e in state["case"].evidence
+                   if e.evidence_type == EvidenceType.LLM_CALL and e.payload["tool"] == "extract_policy_query")
+    assert refined["query"] == "damaged item replacement policy"

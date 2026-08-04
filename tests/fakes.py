@@ -72,6 +72,10 @@ class FakeLLM:
         return {"has_damage": False, "damage_type": None, "damage_severity": None,
                 "package_damage_visible": False, "confidence": 0.3, "summary_en": "stub"}
 
+    async def extract_policy_query(self, buyer_message_en: str, category: str | None = None) -> dict[str, Any]:
+        """检索词提炼替身：返回原文（不改变输入语义，hash 向量检索可命中）。"""
+        return {"query": buyer_message_en, "category_hint": category}
+
     async def analyze_signals(self, text: str) -> dict[str, Any]:
         """信号替身：宽松关键词规则（比 graph 正则更宽，模拟 LLM 能抓住正则漏掉的语义）。"""
         self.analyze_signals_calls += 1

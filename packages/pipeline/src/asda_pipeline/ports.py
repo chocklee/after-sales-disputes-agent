@@ -28,6 +28,10 @@ class LLMPorts(Protocol):
         """意图信号抽取：reports_lost/address_error/threatens_review/issue_hint（JSON 强约束）。"""
         ...
 
+    async def extract_policy_query(self, buyer_message_en: str, category: str | None = None) -> dict[str, Any]:
+        """政策检索 query 提炼：从买家消息提取检索词（问题类型+商品信息），不直接用原文检索。"""
+        ...
+
     async def analyze_image(self, image_bytes: bytes) -> dict[str, Any]: ...
 
     async def adjudicate(
