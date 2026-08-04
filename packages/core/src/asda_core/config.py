@@ -51,6 +51,23 @@ class Settings(BaseSettings):
     mock_email_imap: str = "localhost"
     mock_email_port: int = 1143
 
+    # --- 轮询调度器（需求 1：持续拉取邮件/退货工单/平台索赔） ---
+    scheduler_poll_interval_s: int = 300  # 站内信/退货/邮件轮询间隔
+    scheduler_claims_interval_s: int = 60  # A2Z 索赔轮询间隔（72h 响应时限 → 最高频，见 a2z_response_hours）
+    scheduler_once: bool = False  # True = 单轮跑完退出（cron 友好）；False = 常驻循环
+
+    # --- 邮件接入 ---
+    # 开发：mailpit（只有 SMTP + HTTP API，无 IMAP——GitHub issue #52 一直未实现）；
+    # 生产：imap（真实邮箱，ImapEmailConnector）。
+    email_connector_type: str = "mailpit"  # mailpit | imap
+    mailpit_base_url: str = "http://localhost:8025"
+    email_imap_host: str = "localhost"
+    email_imap_port: int = 993  # 993 = SSL；143 = 明文/STARTTLS
+    email_imap_ssl: bool = True
+    email_imap_user: str = ""
+    email_imap_password: str = ""
+    email_imap_folder: str = "INBOX"
+
     # --- 数据库 ---
     database_url: str = "postgresql+asyncpg://asda:asda_dev@localhost:5432/asda"  # docker compose 默认
 

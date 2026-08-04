@@ -40,10 +40,11 @@ class MockSpApiConnector:
             resp.raise_for_status()
         return resp.json().get("claims", [])
 
-    async def poll_returns(self) -> list[dict[str, Any]]:
+    async def poll_returns(self, updated_after: str | None = None) -> list[dict[str, Any]]:
         """FBA 退货申请轮询（SP-API Returns）：return_reason_code 即判定主要证据。"""
+        params = {"updated_after": updated_after} if updated_after else None
         async with httpx.AsyncClient() as client:
-            resp = await client.get(f"{self.base_url}/returns", timeout=10)
+            resp = await client.get(f"{self.base_url}/returns", params=params, timeout=10)
             resp.raise_for_status()
         return resp.json().get("returns", [])
 

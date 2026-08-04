@@ -6,8 +6,9 @@ services:
     container_name: asda-mailpit
     ports:
       - "1025:1025"   # SMTP：接收出站邮件（执行器发送目标）
-      - "1143:1143"   # IMAP：入站邮件轮询（email-imap connector 真实走 IMAP）
-      - "8025:8025"   # Web UI + API：查看邮件渲染 / 注入测试邮件
+      - "8025:8025"   # Web UI + API：查看邮件渲染 / 入站邮件轮询（MailpitConnector 走 HTTP API 拉取）
+    # 注意：mailpit 从未实现 IMAP（GitHub issue #52），邮件轮询走 HTTP API；
+    # 生产环境用 ImapEmailConnector 接真实邮箱（ASDA_EMAIL_CONNECTOR_TYPE=imap）
   postgres:
     image: pgvector/pgvector:pg16
     container_name: asda-postgres

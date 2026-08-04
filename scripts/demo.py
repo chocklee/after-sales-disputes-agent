@@ -89,10 +89,12 @@ async def main() -> int:
     pipeline = Pipeline(ports=ports, llm=llm, settings=settings, repo=repo, rag=rag, executor=executor)
 
     # 政策库为空时自动入库（测试隔离/手工清库后 demo 仍完整；幂等，已有则跳过）
-    from asda_rag import EmbeddingClient as _EC, ingest_policies as _ingest, load_policies_file
+    from asda_rag import EmbeddingClient as _EC
+    from asda_rag import ingest_policies as _ingest
+    from asda_rag import load_policies_file
     async with session_factory() as _s:
-        from sqlalchemy import func, select
         from asda_repo.orm import PolicyDocumentORM
+        from sqlalchemy import func, select
         _n = (await _s.execute(select(func.count()).select_from(PolicyDocumentORM))).scalar()
     if _n == 0:
         inserted = await _ingest(session_factory, load_policies_file(Path("data/fixtures/policies.json")), _EC(settings))
