@@ -49,10 +49,10 @@ class _SignalsOut(BaseModel):
     """意图信号抽取输出（正则未命中的 LLM 兜底）。"""
 
     reports_lost: bool = False
-    报告破损: bool = False
-    退货意愿: bool = False
+    reports_damage: bool = False
+    wants_return: bool = False
     address_error: bool = False
-    拒收: bool = False
+    refused: bool = False
     threatens_review: bool = False
     issue_hint: str = ""
 
