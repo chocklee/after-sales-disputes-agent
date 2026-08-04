@@ -91,7 +91,7 @@ function renderRagOutput(chunks) {
 }
 
 function renderAdjudicateOutput(v) {
-  // LLM 裁决模型输出：判定字段表格 + 政策引用子表 + 中英理由
+  // LLM 裁决模型输出：判定字段表格（含理由行）+ 政策引用子表
   if (!v || typeof v !== "object") return fmtKV(v);
   const boolText = (x) => (x ? "是" : "否");
   const rows = [
@@ -101,14 +101,14 @@ function renderAdjudicateOutput(v) {
     ["置信度", esc(String(v.confidence ?? "—"))],
     ["需人工", boolText(v.needs_human)],
     ["判定来源", v.source === "rule" ? "规则引擎" : v.source === "llm" ? "LLM 裁决" : esc(v.source || "—")],
+    ["理由(中)", v.reason_zh ? `<div class="io-text">${esc(v.reason_zh)}</div>` : "—"],
+    ["理由(EN)", v.reason_en ? `<div class="io-text">${esc(v.reason_en)}</div>` : "—"],
   ];
   const citations = (v.policy_citations || []).map((c) =>
     `<tr><td>${esc(c.policy_id || "")}</td><td>${esc(c.relevance || "")}</td></tr>`
   ).join("");
   return `<table class="io-tbl io-kv"><tbody>${rows.map(([k, val]) => `<tr><th>${esc(k)}</th><td>${val}</td></tr>`).join("")}</tbody></table>`
-    + (citations ? `<table class="io-tbl" style="margin-top:6px"><thead><tr><th>政策引用</th><th>相关性</th></tr></thead><tbody>${citations}</tbody></table>` : "")
-    + (v.reason_zh ? `<div class="io-sub">理由(中)</div><div class="io-text">${esc(v.reason_zh)}</div>` : "")
-    + (v.reason_en ? `<div class="io-sub">理由(EN)</div><div class="io-text">${esc(v.reason_en)}</div>` : "");
+    + (citations ? `<table class="io-tbl" style="margin-top:6px"><thead><tr><th>政策引用</th><th>相关性</th></tr></thead><tbody>${citations}</tbody></table>` : "");
 }
 
 function fmtKV(obj, depth = 0) {
