@@ -23,3 +23,6 @@ htmlcov/
 
 # 白板画布缓存（Code 白板本地文件，不入库）
 .kun-canvas/
+
+# 周报产物（scripts/weekly_report.py 生成）
+data/reports/
