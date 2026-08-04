@@ -331,3 +331,27 @@ def test_rag_query_refined_by_llm_before_retrieve():
     refined = next(e.payload for e in state["case"].evidence
                    if e.evidence_type == EvidenceType.LLM_CALL and e.payload["tool"] == "extract_policy_query")
     assert refined["query"] == "damaged item replacement policy"
+
+
+def test_raw_carrier_tracking_normalized_through_pipeline():
+    """真实物流商原始格式轨迹：规则层归一化 + LLM 兜底（Notice Left）→ 分析正常。"""
+    ports = FakePorts()
+    llm = FakeLLM()
+    state = run(
+        make_event(
+            text="Hi, my mug set shows delivered on the tracking page but I never received it. There was a notice left at my door.",
+            order_hint="240123456790",
+        ),
+        ports,
+        llm=llm,
+    )
+    # 归一化链路生效：carrier 别名 + 事件关键词 + LLM 兜底（Notice Left → exception）
+    tracking_ev = next(e for e in state["case"].evidence if e.evidence_type == EvidenceType.TRACKING_EVENTS)
+    types = [e["event_type"] for e in tracking_ev.payload["events"]]
+    assert tracking_ev.payload["carrier"] == "USPS"  # United States Postal Service → USPS
+    assert "picked_up" in types and "delivered" in types
+    tools = [e.payload["tool"] for e in state["case"].evidence if e.evidence_type == EvidenceType.LLM_CALL]
+    assert "tracking_normalize" in tools  # Notice Left 走了 LLM 兜底
+    # 已签收+买家称未收到 → R1 争议
+    assert state["verdict"].liability.value == "buyer"
+    assert state["case"].status == CaseStatus.AWAITING_HUMAN

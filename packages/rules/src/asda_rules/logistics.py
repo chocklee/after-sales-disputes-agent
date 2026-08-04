@@ -16,7 +16,7 @@ NO_PICKUP_THRESHOLD_HOURS = 48
 
 
 class TrackingEvent(BaseModel):
-    event_type: Literal["picked_up", "in_transit", "customs", "out_for_delivery", "delivered", "exception"]
+    event_type: Literal["picked_up", "in_transit", "customs", "out_for_delivery", "delivered", "exception", "unknown"]
     occurred_at: datetime
     location: str | None = None
     proof: dict[str, str | bool] | None = None

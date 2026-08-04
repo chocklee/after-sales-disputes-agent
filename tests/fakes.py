@@ -72,6 +72,18 @@ class FakeLLM:
         return {"has_damage": False, "damage_type": None, "damage_severity": None,
                 "package_damage_visible": False, "confidence": 0.3, "summary_en": "stub"}
 
+    async def normalize_tracking_events(self, raw_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """物流归一化替身：未知事件按关键词粗判（测试验证 LLM 兜底被调用）。"""
+        out = []
+        for ev in raw_events:
+            raw_text = f"{ev.get('event_type', '')} {ev.get('description', '')}".lower()
+            if "notice" in raw_text or "pickup" in raw_text:
+                etype = "exception"
+            else:
+                etype = "unknown"
+            out.append({"index": ev["index"], "event_type": etype, "reason": "stub"})
+        return out
+
     async def extract_policy_query(self, buyer_message_en: str, category: str | None = None) -> dict[str, Any]:
         """检索词提炼替身：返回原文（不改变输入语义，hash 向量检索可命中）。"""
         return {"query": buyer_message_en, "category_hint": category}

@@ -149,6 +149,14 @@ class LLMClient:
         raw = await self._chat(self._prompts.get("policy_query"), json.dumps(user, ensure_ascii=False))
         return self._parse_json(raw)
 
+    # ---------- 未知物流事件归一化兜底 ----------
+
+    async def normalize_tracking_events(self, raw_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """规则层覆盖不了的物流事件 → LLM 归一化（JSON 强约束）。"""
+        raw = await self._chat(self._prompts.get("tracking_normalize"), json.dumps(raw_events, ensure_ascii=False))
+        data = self._parse_json(raw)
+        return data if isinstance(data, list) else data.get("results", [])
+
     # ---------- 实体抽取兜底 ----------
 
     async def extract_order(self, text: str) -> dict[str, Any]:

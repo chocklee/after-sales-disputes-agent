@@ -162,5 +162,14 @@
     "sent_at": "2025-06-10T08:00:00Z",
     "text": "Hi seller, the wallet arrived today but the stitching is coming apart on the side. Can we get a refund or replacement? Thanks!",
     "lang": "en"
+  },
+  {
+    "message_id": "msg_1012",
+    "channel": "buyer_message",
+    "order_hint": "240123456790",
+    "customer_id": "A3BUYER0013",
+    "sent_at": "2025-06-05T09:00:00Z",
+    "text": "Hi, my mug set shows delivered on the tracking page but I never received it. There was a notice left at my door. Can you help?",
+    "lang": "en"
   }
 ]

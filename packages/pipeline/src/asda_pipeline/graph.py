@@ -28,6 +28,7 @@ from asda_core.models import Case, Verdict
 from asda_executors import Executor, MemoryActionRepository
 from asda_risk import decide_band, hard_gates, risk_score
 from asda_rules import RuleInput, TrackingEvent, adjudicate_by_rules, analyze_shipment
+from asda_rules.normalize import normalize_tracking
 from langgraph.graph import END, StateGraph
 
 from asda_pipeline.evidence import EvidenceBundle, compute_evidence_score, damage_report_delay_days
@@ -209,8 +210,10 @@ class Pipeline:
         tracking = await self.ports.get_tracking_by_order(order_number)
         logistics = None
         if tracking:
+            # 轨迹归一化：规则层（carrier 别名/事件关键词）+ LLM 兜底（规则覆盖不了的 unknown 事件）
+            tracking = await normalize_tracking(tracking, unknown_resolver=self._tracking_unknown_resolver(case))
             events = [
-                TrackingEvent(event_type=e["event_type"], occurred_at=datetime.fromisoformat(e["occurred_at"].replace("Z", "+00:00")),
+                TrackingEvent(event_type=e["event_type"], occurred_at=datetime.fromisoformat(e["occurred_at"]),
                               location=e.get("location"), proof=e.get("proof"))
                 for e in tracking.get("events", [])
             ]
@@ -241,6 +244,25 @@ class Pipeline:
         anomalies = [a.type for a in logistics.anomalies] if logistics else []
         logger.info(f"evidence.collected {kv(case_id=case.id, order=order_number, tracking=bool(logistics), anomalies=anomalies)}")
         return {"bundle": bundle}
+
+    def _tracking_unknown_resolver(self, case: Case):
+        """未知物流事件的 LLM 归一化兜底（规则层覆盖不了才调用，带 trace）。"""
+
+        async def resolve(unknown_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            t0 = time.perf_counter()
+            try:
+                results = await self.llm.normalize_tracking_events(unknown_events)
+                self._trace_llm(case, "tracking_normalize",
+                                {"unknown_count": len(unknown_events), "resolved": len(results)},
+                                (time.perf_counter() - t0) * 1000,
+                                input=unknown_events, output=results)
+                return results
+            except Exception:
+                self._trace_llm(case, "tracking_normalize", {"unknown_count": len(unknown_events), "error": "failed"},
+                                0, ok=False, input=unknown_events)
+                return []
+
+        return resolve
 
     async def _extract_signals(self, text: str, case: Case | None = None) -> dict[str, Any]:
         """混合意图信号抽取：正则快路径命中即用；全部未命中 → LLM 语义分类（失败降级正则结果）。

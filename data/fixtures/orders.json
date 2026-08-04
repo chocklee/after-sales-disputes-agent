@@ -257,5 +257,31 @@
       "zip": "10001"
     },
     "status": "Shipped"
+  },
+  {
+    "order_number": "240123456790",
+    "platform": "amazon",
+    "marketplace": "amazon_us",
+    "fulfillment_channel": "FBM",
+    "purchased_at": "2025-05-28T10:00:00Z",
+    "amount_total": 15.5,
+    "currency": "USD",
+    "customer_id": "A3BUYER0013",
+    "items": [
+      {
+        "sku": "SKU-J0",
+        "asin": "",
+        "title": "Ceramic Mug Set",
+        "quantity": 1,
+        "unit_price": 15.5,
+        "category": "home_kitchen"
+      }
+    ],
+    "ship_address": {
+      "country": "US",
+      "state": "NY",
+      "zip": "11201"
+    },
+    "status": "Shipped"
   }
 ]

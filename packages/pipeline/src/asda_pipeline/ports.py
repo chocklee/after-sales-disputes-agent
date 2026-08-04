@@ -34,6 +34,10 @@ class LLMPorts(Protocol):
 
     async def analyze_image(self, image_bytes: bytes) -> dict[str, Any]: ...
 
+    async def normalize_tracking_events(self, raw_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """未知物流事件归一化兜底：返回 [{index, event_type, reason}]（规则层覆盖不了的才调用）。"""
+        ...
+
     async def adjudicate(
         self,
         *,

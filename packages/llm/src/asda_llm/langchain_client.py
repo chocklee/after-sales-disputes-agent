@@ -61,6 +61,20 @@ class _PolicyQueryOut(BaseModel):
     category_hint: str | None = None
 
 
+class _TrackingFixOut(BaseModel):
+    """未知物流事件归一化输出（单条）。"""
+
+    index: int
+    event_type: str
+    reason: str = ""
+
+
+class _TrackingFixBatchOut(BaseModel):
+    """未知物流事件归一化输出（批次）。"""
+
+    results: list[_TrackingFixOut] = Field(default_factory=list)
+
+
 class LangChainLLMClient:
     """LangChain 统一客户端。构造需要 Settings（ASDA_LLM_API_KEY）。"""
 
@@ -136,6 +150,21 @@ class LangChainLLMClient:
         if not isinstance(result, _PolicyQueryOut):
             raise LLMError(f"政策 query 提炼结构化输出类型异常: {type(result)}")
         return result.model_dump()
+
+    # ---------- 未知物流事件归一化兜底 ----------
+
+    async def normalize_tracking_events(self, raw_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """规则层覆盖不了的物流事件 → LLM 归一化（JSON 强约束）。"""
+        structured = self._chat.with_structured_output(_TrackingFixBatchOut)
+        result = await structured.ainvoke(
+            [
+                SystemMessage(content=self._prompts.get("tracking_normalize")),
+                HumanMessage(content=json.dumps(raw_events, ensure_ascii=False)),
+            ]
+        )
+        if not isinstance(result, _TrackingFixBatchOut):
+            raise LLMError(f"物流归一化结构化输出类型异常: {type(result)}")
+        return [r.model_dump() for r in result.results]
 
     # ---------- 图片分析 ----------
 
