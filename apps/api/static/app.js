@@ -148,7 +148,7 @@ const ANOMALY_LABEL = {
   delivered_but_claimed_lost: "签收争议（买家称未收到）", late_damage_report: "延迟报破损",
 };
 const SIGNAL_LABEL = {
-  reports_lost: "声称未收到", reports_damage: "报告破损", wants_return: "退货意愿",
+  reports_lost: "声称未收到", "报告破损": "报告破损", "退货意愿": "退货意愿",
   address_error: "地址错误", threatens_review: "威胁差评/投诉",
 };
 const LLM_TOOL_LABEL = {

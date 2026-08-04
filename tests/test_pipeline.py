@@ -120,7 +120,7 @@ def test_replacement_no_stock_escalates_to_refund_suggestion():
 
 
 def test_wants_return_rejected_by_r4():
-    """明确退货意愿（changed my mind + return）→ 意图信号 wants_return → R4 买家责任拒绝。"""
+    """明确退货意愿（changed my mind + return）→ 意图信号 退货意愿 → R4 买家责任拒绝。"""
     ports = FakePorts()
     state = run(
         make_event(text="The item is okay but I changed my mind, can I return it? It arrived yesterday.",
@@ -131,7 +131,7 @@ def test_wants_return_rejected_by_r4():
     assert state["verdict"].liability.value == "buyer"
     assert state["verdict"].suggested_action == "reject"
     signals = next(e for e in state["case"].evidence if e.evidence_type == EvidenceType.SIGNAL_ANALYSIS)
-    assert signals.payload.get("wants_return") is True
+    assert signals.payload.get("退货意愿") is True
 
 
 def test_rule_miss_llm_fallback_escalates():
@@ -404,7 +404,7 @@ def test_raw_carrier_tracking_normalized_through_pipeline():
 
 
 def test_reports_damage_without_photo_hits_r5():
-    """买家明确报告破损（无图片）→ reports_damage 信号 → R5 卖家责任补发。"""
+    """买家明确报告破损（无图片）→ 报告破损 信号 → R5 卖家责任补发。"""
     ports = FakePorts()
     state = run(
         make_event(text="The mug is broken when I opened the box, the handle fell off.",
@@ -412,7 +412,7 @@ def test_reports_damage_without_photo_hits_r5():
         ports,
     )
     signals = next(e for e in state["case"].evidence if e.evidence_type == EvidenceType.SIGNAL_ANALYSIS)
-    assert signals.payload.get("reports_damage") is True
+    assert signals.payload.get("报告破损") is True
     assert state["verdict"].source == "rule"
     assert state["verdict"].liability.value == "seller"
     assert state["verdict"].suggested_action == "replacement"
