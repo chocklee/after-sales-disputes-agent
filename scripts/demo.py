@@ -38,6 +38,9 @@ class MinimalStubLLM:
     async def normalize_tracking_events(self, raw_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [{"index": e["index"], "event_type": "unknown", "reason": "stub"} for e in raw_events]
 
+    async def draft_email_reply(self, buyer_message_en: str, context: str = "") -> str:
+        return "Thank you for contacting us. We could not locate your order from the email. Please reply with your order number so we can assist. (stub)"
+
     async def analyze_signals(self, text: str) -> dict[str, Any]:
         return {"reports_lost": False, "reports_damage": False, "wants_return": False,
                 "address_error": False, "threatens_review": False, "issue_hint": ""}

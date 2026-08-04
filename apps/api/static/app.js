@@ -155,6 +155,7 @@ const LLM_TOOL_LABEL = {
   translate: "翻译", analyze_signals: "意图信号抽取", adjudicate: "LLM 裁决",
   "rag.retrieve": "政策检索 (RAG)", analyze_image: "图片分析",
   extract_policy_query: "政策检索词提炼", tracking_normalize: "物流事件归一化",
+  draft_email_reply: "邮件回复生成",
 };
 
 function fmtTime(s) {

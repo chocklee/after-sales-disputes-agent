@@ -183,15 +183,19 @@ class Pipeline:
         case.transition(CaseStatus.EVIDENCE_COLLECTING)
 
         text = event.get("text") or ""
-        # 订单号：事件 hint 优先，其次正则抽取（抽取失败 → 转人工，禁止猜测）
+        # 订单号：事件 hint 优先，其次正则抽取（抽取失败 → 邮件自动回复 / 其他转人工）
         match = ORDER_RE.search(text)
         order_number = event.get("order_hint") or (match.group(0) if match else None)
         case.order_number = order_number
         if not order_number:
+            if case.channel == Channel.EMAIL:
+                return await self._email_order_not_found(case, event, text, "邮件中未找到订单号")
             return {"error": "order_not_found"}
 
         order = await self.ports.get_order(order_number)
         if order is None:
+            if case.channel == Channel.EMAIL:
+                return await self._email_order_not_found(case, event, text, f"订单号 {order_number} 查无")
             return {"error": "order_not_found"}
         # 电商平台：订单快照显式字段优先，否则从站点前缀推断（amazon_us → amazon）
         case.platform = order.get("platform") or (order.get("marketplace") or "").split("_")[0] or None
@@ -247,6 +251,39 @@ class Pipeline:
         anomalies = [a.type for a in logistics.anomalies] if logistics else []
         logger.info(f"evidence.collected {kv(case_id=case.id, order=order_number, tracking=bool(logistics), anomalies=anomalies)}")
         return {"bundle": bundle}
+
+    async def _email_order_not_found(self, case: Case, event: dict[str, Any], text: str, reason: str) -> dict[str, Any]:
+        """邮件订单无法定位：LLM 分析邮件 → 生成回复 → 自动发送（带 trace），转人工跟踪。
+
+        返回 error 标记让 escalate_to_human 走 ESCALATED（交接包记录已自动回复）。
+        """
+        # 翻译（非英文邮件）后交 LLM 生成回复
+        translated = text
+        if text and _needs_translation(text):
+            try:
+                t0 = time.perf_counter()
+                translated = await self.llm.translate(text)
+                self._trace_llm(case, "translate", {"chars_in": len(text), "chars_out": len(translated)},
+                                (time.perf_counter() - t0) * 1000, input=text, output=translated)
+            except Exception:
+                self._trace_llm(case, "translate", {"chars_in": len(text), "error": "failed"}, 0, ok=False, input=text)
+                translated = text
+        try:
+            t0 = time.perf_counter()
+            reply = await self.llm.draft_email_reply(translated, context=reason)
+            self._trace_llm(case, "draft_email_reply",
+                            {"text": text[:200], "reason": reason, "reply_chars": len(reply)},
+                            (time.perf_counter() - t0) * 1000, input=translated, output=reply)
+        except Exception:
+            self._trace_llm(case, "draft_email_reply", {"error": "failed"}, 0, ok=False, input=translated)
+            return {"error": "order_not_found"}  # 回复生成失败 → 仍转人工（原逻辑）
+
+        to = event.get("from_email") or "customer@example.com"
+        subject = "Re: Your recent inquiry - we need a little more information"
+        sent = await self.ports.send_email(to, subject, reply)
+        logger.info(f"email.auto_replied {kv(case_id=case.id, to=to, email_id=sent.get('email_id'), reason=reason)}")
+        case.add_evidence(EvidenceType.MESSAGE_TEXT, {"text": reply, "kind": "auto_email_reply", "to": to, "email_id": sent.get("email_id")})
+        return {"error": f"email_replied:{reason}"}
 
     def _tracking_unknown_resolver(self, case: Case):
         """未知物流事件的 LLM 归一化兜底（规则层覆盖不了才调用，带 trace）。"""

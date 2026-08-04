@@ -53,6 +53,10 @@ class FakePorts:
         self.calls.append(("send_message", {"order_id": order_id}))
         return {"message_id": f"out_{order_id}", "status": "sent"}
 
+    async def send_email(self, to: str, subject: str, body: str) -> dict[str, Any]:
+        self.calls.append(("send_email", {"to": to, "subject": subject}))
+        return {"email_id": f"em_{to}", "status": "sent"}
+
 
 class FakeLLM:
     """LLM 替身：translate 固定映射；analyze_image 按文件名；adjudicate 兜底 escalate。"""
@@ -71,6 +75,9 @@ class FakeLLM:
     async def analyze_image(self, image_bytes: bytes) -> dict[str, Any]:
         return {"has_damage": False, "damage_type": None, "damage_severity": None,
                 "package_damage_visible": False, "confidence": 0.3, "summary_en": "stub"}
+
+    async def draft_email_reply(self, buyer_message_en: str, context: str = "") -> str:
+        return f"Thank you for contacting us. We could not locate your order from the email. Please reply with your order number so we can assist. (stub)"
 
     async def normalize_tracking_events(self, raw_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """物流归一化替身：未知事件按关键词粗判（测试验证 LLM 兜底被调用）。"""
@@ -129,6 +136,7 @@ def make_event(
     sent_at: str | None = None,
     buyer: dict[str, Any] | None = None,
     return_reason_code: str | None = None,
+    from_email: str | None = None,
 ) -> dict[str, Any]:
     """构造归一化事件（对齐 MockSpApiConnector.poll_messages 输出形状）。
 
@@ -148,4 +156,6 @@ def make_event(
         event["received_at"] = sent_at
     if return_reason_code:
         event["return_reason_code"] = return_reason_code
+    if from_email:
+        event["from_email"] = from_email
     return event

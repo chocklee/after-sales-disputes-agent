@@ -168,6 +168,18 @@ class LangChainLLMClient:
             raise LLMError(f"物流归一化结构化输出类型异常: {type(result)}")
         return [r.model_dump() for r in result.results]
 
+    # ---------- 邮件回复生成 ----------
+
+    async def draft_email_reply(self, buyer_message_en: str, context: str = "") -> str:
+        """订单无法定位时的邮件自动回复（文本输出，非结构化）。"""
+        result = await self._chat.ainvoke(
+            [
+                SystemMessage(content=self._prompts.get("email_reply")),
+                HumanMessage(content=f"买家邮件：\n{buyer_message_en}\n\n背景：{context}"),
+            ]
+        )
+        return str(result.content).strip()
+
     # ---------- 图片分析 ----------
 
     async def analyze_image(self, image_bytes: bytes) -> dict[str, Any]:

@@ -90,6 +90,7 @@ _shift_timestamps(MESSAGES)
 # 幂等模拟：已执行的退款/已发送消息（内存，重启即清空，真实实现落库）
 _REFUNDS: dict[str, dict[str, Any]] = {}
 _SENT_MESSAGES: dict[str, dict[str, Any]] = {}
+_SENT_EMAILS: dict[str, dict[str, Any]] = {}
 
 
 # ---------- Orders（对齐 SP-API Orders 关键字段） ----------
@@ -161,6 +162,24 @@ def send_message(req: SendMessageRequest) -> dict[str, Any]:
         return _SENT_MESSAGES[key]
     record = {"message_id": f"out_{len(_SENT_MESSAGES) + 1}", "status": "sent", "at": datetime.now(UTC).isoformat()}
     _SENT_MESSAGES[key] = record
+    return record
+
+
+class EmailRequest(BaseModel):
+    to: str
+    subject: str
+    body: str
+
+
+@app.post("/emails")
+def send_email(req: EmailRequest) -> dict[str, Any]:
+    """模拟发送邮件（自动回复买家；生产走邮件服务/Mailpit）"""
+    key = f"{req.to}:{req.subject}"
+    if key in _SENT_EMAILS:
+        return _SENT_EMAILS[key]
+    record = {"email_id": f"em_{len(_SENT_EMAILS) + 1}", "to": req.to, "subject": req.subject, "status": "sent",
+              "at": datetime.now(UTC).isoformat()}
+    _SENT_EMAILS[key] = record
     return record
 
 

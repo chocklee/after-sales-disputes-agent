@@ -118,7 +118,8 @@
     "flags": [
       "reply_chain_quote",
       "ambiguous_order_number"
-    ]
+    ],
+    "from_email": "customer1@example.com"
   },
   {
     "message_id": "msg_1009",
@@ -138,7 +139,8 @@
     "lang": "en",
     "flags": [
       "order_number_in_attachment"
-    ]
+    ],
+    "from_email": "customer2@example.com"
   },
   {
     "message_id": "msg_1010",
@@ -152,7 +154,8 @@
     "flags": [
       "no_order_hint",
       "negative_sentiment"
-    ]
+    ],
+    "from_email": "customer3@example.com"
   },
   {
     "message_id": "msg_1011",

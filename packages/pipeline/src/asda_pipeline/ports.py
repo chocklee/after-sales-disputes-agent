@@ -18,6 +18,10 @@ class EvidencePorts(Protocol):
 
     async def send_message(self, order_id: str, body: str) -> dict[str, Any]: ...
 
+    async def send_email(self, to: str, subject: str, body: str) -> dict[str, Any]:
+        """发送邮件（自动回复买家；mock 记录，生产走邮件服务）。"""
+        ...
+
 
 class LLMPorts(Protocol):
     """LLM 能力（LLMClient 已实现；测试注入轻量替身）。"""
@@ -36,6 +40,10 @@ class LLMPorts(Protocol):
 
     async def normalize_tracking_events(self, raw_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """未知物流事件归一化兜底：返回 [{index, event_type, reason}]（规则层覆盖不了的才调用）。"""
+        ...
+
+    async def draft_email_reply(self, buyer_message_en: str, context: str = "") -> str:
+        """邮件回复生成：订单无法定位时，LLM 分析买家邮件并生成回复正文（英文）。"""
         ...
 
     async def adjudicate(

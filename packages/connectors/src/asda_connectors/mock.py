@@ -92,6 +92,13 @@ class MockSpApiConnector:
             resp.raise_for_status()
         return resp.json()
 
+    async def send_email(self, to: str, subject: str, body: str) -> dict[str, Any]:
+        """发送邮件（mock 记录；生产走邮件服务/Mailpit）。"""
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(f"{self.base_url}/emails", json={"to": to, "subject": subject, "body": body}, timeout=10)
+            resp.raise_for_status()
+        return resp.json()
+
     # ---------- 归一化 ----------
 
     @staticmethod

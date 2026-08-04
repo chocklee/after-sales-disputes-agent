@@ -157,6 +157,12 @@ class LLMClient:
         data = self._parse_json(raw)
         return data if isinstance(data, list) else data.get("results", [])
 
+    # ---------- 邮件回复生成 ----------
+
+    async def draft_email_reply(self, buyer_message_en: str, context: str = "") -> str:
+        """订单无法定位时的邮件自动回复（文本输出）。"""
+        return (await self._chat(self._prompts.get("email_reply"), f"买家邮件：\n{buyer_message_en}\n\n背景：{context}")).strip()
+
     # ---------- 实体抽取兜底 ----------
 
     async def extract_order(self, text: str) -> dict[str, Any]:

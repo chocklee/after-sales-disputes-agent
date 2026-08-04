@@ -385,3 +385,26 @@ def test_reports_damage_without_photo_hits_r5():
     assert state["verdict"].source == "rule"
     assert state["verdict"].liability.value == "seller"
     assert state["verdict"].suggested_action == "replacement"
+
+
+def test_email_no_order_llm_replies_and_sends():
+    """邮件无订单号：LLM 生成回复并自动发送 → case 转人工跟踪（error 标记 email_replied）。"""
+    ports = FakePorts()
+    llm = FakeLLM()
+    state = run(
+        make_event(channel="email", channel_ref="email_no_order",
+                   text="Hello, I haven't received my package and I'm very disappointed.",
+                   from_email="buyer@example.com"),
+        ports,
+        llm=llm,
+    )
+    # 自动回复已发送（LLM 生成内容）
+    sent = [c for c in ports.calls if c[0] == "send_email"]
+    assert len(sent) == 1
+    assert sent[0][1]["to"] == "buyer@example.com"
+    # 转人工跟踪，交接包记录原因
+    assert state["case"].status == CaseStatus.ESCALATED
+    assert "email_replied" in (state.get("error") or "")
+    # LLM 调用轨迹：draft_email_reply
+    tools = [e.payload["tool"] for e in state["case"].evidence if e.evidence_type == EvidenceType.LLM_CALL]
+    assert "draft_email_reply" in tools
