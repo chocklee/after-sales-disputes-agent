@@ -320,7 +320,21 @@ CREATE TABLE weekly_reports (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (store_id, week_start)
 );
+-- ⚠️ 规划表：当前周报由 scripts/weekly_report.py 直接聚合 cases/actions 输出文件（data/reports/），
+--    未落此表；需要历史周报查询/API 时再启用。
 ```
+
+### 4.6 轮询游标（scheduler 断点续拉）
+
+```sql
+CREATE TABLE poll_cursors (
+  key        TEXT PRIMARY KEY,          -- 通道标识：messages/returns/claims/email
+  value      TEXT NOT NULL,             -- 游标值（ISO 时间戳；IMAP 为 UIDVALIDITY:last_uid）
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+```
+
+迁移：`infra/db/migrations/0004_add_poll_cursors.sql`（DB 不可用时调度器降级内存游标，重启从头拉）。
 
 ---
 
@@ -383,9 +397,9 @@ class Connector(Protocol):
 
 | Connector | 实现要点 |
 |---|---|
-| `email-imap` | IMAP 轮询（aioimaplib）；游标 = 最近 UID；下载附件（图片/PDF）到对象存储，记录 sha256；只处理配置的售后邮箱/标签 |
-| `amazon-sp` | SP-API：Orders（按更新时间增量拉）、Messaging（站内信）、Returns（退货申请）、Fee/Refund（执行退款）；OAuth2 凭据管理（LWA token 刷新） |
-| `webhook` | 平台/ERP 事件端点：验签 → 幂等（event id）→ 入队 |
+| `email-imap`（✅ 已实现） | ImapEmailConnector：UID 游标增量 + UIDVALIDITY 重建检测 + RFC2047/HTML/附件解析（生产）；MailpitConnector：HTTP API（开发——mailpit 从未实现 IMAP，见 GitHub issue #52）；邮件订单无法定位 → LLM 生成回复自动发送 |
+| `amazon-sp` | SP-API：Orders（按更新时间增量拉）、Messaging（站内信）、Returns（退货申请）、Fee/Refund（执行退款）；OAuth2 凭据管理（LWA token 刷新）——⏳ 待真实实现，开发用 MockSpApiConnector（接口同构） |
+| `webhook` | 平台/ERP 事件端点：验签 → 幂等（event id）→ 入队（⏳ 规划） |
 
 **入队事件**（归一化）：
 
@@ -402,7 +416,11 @@ class Connector(Protocol):
 }
 ```
 
-**优先级队列**：`a2z_claim` 事件进高优先级队列（索赔有响应时限，通常 72h，超时默认败诉）；scheduler 每分钟扫描即将到期的 a2z case，告警 + 置顶。
+**轮询调度器（✅ 已实现，`PollingScheduler`）**：
+- A2Z 索赔 priority=0（72h 响应时限，每轮先轮询先处理 + 剩余 <24h WARNING 告警），其余通道按各自间隔
+- 每通道独立游标（poll_cursors 表，见 §4.6）：崩溃恢复断点续拉；事件失败不 ack 下轮重试；单通道故障不拖垮整轮
+- 单轮模式（`--once`，cron 友好）/ 常驻循环双模式；入口 `scripts/scheduler.py`
+- 设计中的 Redis 优先级队列由调度器内优先级替代（当前 asyncio 单进程足够，Redis 队列为水平扩展预留）
 
 ### 6.2 归一化与实体抽取
 
@@ -419,10 +437,27 @@ class ExtractionResult(BaseModel):
     needs_human: bool = False          # 抽取到订单号但匹配失败 → True
 ```
 
-策略（级联）：
+策略（级联，✅ 已实现 `extract_order`）：
 1. **正则层**：已知格式（亚马逊 `\d{3}-\d{7}-\d{7}`、店铺订单前缀）+ 上下文词（"order #"、"invoice"）
-2. **LLM 层**：非标写法（"my order 1234567"、"the package I bought on May 3"），few-shot 抽取
-3. **校验**：抽取结果必须能回查到订单；多个候选取置信度最高者；**匹配失败 → 直接 escalated**，禁止猜测
+2. **LLM 层**：非标写法（"my order 1234567"、eBay 纯数字等多平台格式），排除快递单号；正则未命中才调用（带 trace）
+3. **校验**：抽取结果必须能回查到订单；多个候选取置信度最高者；**匹配失败 → 邮件自动回复（LLM 生成）或直接 escalated**，禁止猜测
+
+**意图信号抽取（✅ 已实现 `_extract_signals`）**：六信号 + 问题概括：
+
+```jsonc
+{
+  "reports_lost": false,       // 声称未收到
+  "reports_damage": false,     // 报告破损
+  "wants_return": false,       // 退货意愿（非缺陷原因）
+  "address_error": false,      // 地址错误
+  "refused": false,            // 拒收/拒绝签收
+  "threatens_review": false,   // 威胁差评/投诉
+  "issue_hint": ""             // 问题概括（英文 ≤15 词）
+}
+```
+
+- 正则快路径（零 LLM 成本，只覆盖高置信措辞）；全部未命中才调 LLM 语义分类（口语/拼写错误/多语言）
+- sha256 内容缓存 + 失败降级为纯正则结果；信号入 `SIGNAL_ANALYSIS` 证据链，UI 按标签中文展示
 
 ### 6.3 证据采集
 
@@ -496,6 +531,7 @@ class LogisticsAnomaly(TypedDict, total=False):
 | R4 | 买家拒收 / 超退货窗口（如 >30 天）改变主意 | buyer | 拒绝模板 |
 | R5 | 破损 + 图片证据 + 运输窗口内报告 | seller | 补发或退款 |
 | R6 | 政策硬性条款命中（类目规则等） | 按条款 | 按条款 |
+| R7 | **退回寄件人**：地址错误/拒收 → 买家责任拒绝；破损退回 → 卖家退款（人工）；无法投递 → 卖家退款（人工，引用 undeliverable 条款） | buyer / seller | reject / refund |
 
 规则输出：`{ liability, action, policy_ids: [...], confidence: 1.0, source: 'rule:R5' }`
 
@@ -609,31 +645,20 @@ band = "green" if risk < 0.35 else "yellow" if risk < 0.65 else "red"
 
 ### 6.8 报表（weekly report）
 
-Scheduler 每周一 06:00 UTC 运行：
+**✅ 已实现**：`packages/repo/src/asda_repo/reports.py` + `scripts/weekly_report.py`（可挂 cron 每周一）：
 
-```sql
--- 按 case 维度聚合（示例）
-SELECT store_id, issue_type, liability,
-       count(*) FILTER (WHERE risk_band='green') AS auto_count,
-       count(*) FILTER (WHERE risk_band!='green') AS human_count,
-       sum(actions.amount) AS refunded_amount
-FROM cases ...
+- 聚合口径：周 = 周一 00:00 ~ 周日 23:59:59（UTC，按 `cases.created_at`）
+- 维度：issue_type（原因） / liability（责任方） / channel（渠道） / status（处理状态）+ 各自占比
+- 环比：上周案件总量 + 各原因增减（`issue_delta`）
+- 退款金额：`actions` 表 `action_type='refund' AND status='success'` 求和（自动 + 人工确认都算）
+- 输出：`render_markdown()` / `render_csv()` → `data/reports/weekly-<start>-<end>.md/.csv`（目录已 gitignore）
+
+```bash
+.venv/bin/python scripts/weekly_report.py              # 本周
+.venv/bin/python scripts/weekly_report.py --week 2025-07-27   # 指定周（周日日期）
 ```
 
-输出 JSON（`weekly_reports.report`）：
-
-```jsonc
-{
-  "week": "2025-W24",
-  "totals": { "cases": 412, "auto_rate": 0.71, "avg_handle_hours": 2.1, "a2z_win_rate": 0.63 },
-  "by_issue": { "damaged": {"count": 96, "by_sku": [{"sku":"A1","n":23,"trend":"+40%"}]}, ... },
-  "by_shipment_route": { "us-west-line": {"damaged_rate": 0.08, "lost_rate": 0.02} },
-  "actions_taken": { "refund": 150, "replacement": 62, "rejected": 45 },
-  "recommendations": [ "SKU A1 破损率环比 +40%，疑似批次问题，建议质检" ]
-}
-```
-
-**异常 SKU 预警**：破损率 > 5% 或环比涨幅 > 50% → 报表置顶 + 推送产品/供应链群。
+**⏳ 待扩展**：设计中的 `weekly_reports` 表落库 + 查询 API + 异常 SKU 预警（破损率 >5% / 环比 >50% 置顶推送）暂未实现（见 §4.5 规划表说明）。
 
 ### 6.9 学习闭环与去重
 
@@ -690,10 +715,11 @@ q:notify    { caseId, emailPayload }           → worker: email sender
 | 任务 | 模型类型 | 每 case 调用次数 |
 |---|---|---|
 | 实体抽取（LLM 兜底层） | 文本 | 0~1（正则命中则为 0） |
+| 意图信号（LLM 兜底层） | 文本 | 0~1（正则快路径命中则为 0；sha256 缓存） |
 | 翻译 | 文本 | 1（缓存命中则 0） |
 | 图片分析 | 多模态 | 每图 1（sha256 缓存去重） |
 | 裁决 | 文本 | 0~1（规则命中则为 0） |
-| 辩护函证据段落 | 文本 | 0~1（仅 A2Z） |
+| 辩护函证据段落 | 文本 | 0~1（仅 A2Z，⏳ 未实现） |
 
 估算：约 $0.01–0.05 / case（GPT-4o 级别），日 100 case ≈ $5/天；规则引擎命中率越高成本越低——这是"规则优先"的额外收益。
 
@@ -853,15 +879,15 @@ cron: scheduler 内部 cron（邮件轮询 5min、A2Z 时限扫描 1min、周报
 
 ## 15. 里程碑
 
-| 里程碑 | 范围 | 验收 |
-|---|---|---|
-| M1 骨架 | 仓库、迁移、Case 模型、状态机、API 骨架、docker-compose | 手工建 case 全流程跑通（mock 依赖） |
-| M2 接入与证据 | email-imap + SP-API 订单/消息 + 物流适配器 + 图片分析 | 真实邮件 → case 证据链完整 |
-| M3 判定 | 规则引擎 + RAG 政策库（首批 20 条条款）+ 裁决器 | 评估集判定 F1 ≥ 0.85 |
-| M4 风险与执行 | 评分/闸门 + 退款/补发/邮件执行器 + 幂等 | 模拟环境自动处理 70% 且零重复动作 |
-| M5 人工工作台 | 交接包 + review API + 前端 + 学习闭环落库 | 人工 3 分钟完成一个转人工 case |
-| M6 报表与审计 | 周报 + 漏判审计 + 告警 + 可观测性 | 周报数据与人工核对一致 |
-| M7 灰度上线 | 影子 → 建议 → 半自动 → 全自动（按店） | 见 DESIGN.md §6 退出条件 |
+| 里程碑 | 范围 | 验收 | 状态 |
+|---|---|---|---|
+| M1 骨架 | 仓库、迁移、Case 模型、状态机、API 骨架、docker-compose | 手工建 case 全流程跑通（mock 依赖） | ✅ |
+| M2 接入与证据 | email + SP-API 订单/消息 + 物流适配器 + 图片分析 | 真实邮件 → case 证据链完整 | 🔶（邮件/物流✅；图片分析⏳） |
+| M3 判定 | 规则引擎 + RAG 政策库（首批 20 条条款）+ 裁决器 | 评估集判定 F1 ≥ 0.85 | 🔶（规则/LLM/RAG✅；评估集工具⏳） |
+| M4 风险与执行 | 评分/闸门 + 退款/补发/邮件执行器 + 幂等 | 模拟环境自动处理 70% 且零重复动作 | ✅ |
+| M5 人工工作台 | 交接包 + review API + 前端 + 学习闭环落库 | 人工 3 分钟完成一个转人工 case | ✅ |
+| M6 报表与审计 | 周报 + 漏判审计 + 告警 + 可观测性 | 周报数据与人工核对一致 | 🔶（周报✅；漏判审计/告警⏳） |
+| M7 灰度上线 | 影子 → 建议 → 半自动 → 全自动（按店） | 见 DESIGN.md §6 退出条件 | ⏳ |
 
 ---
 

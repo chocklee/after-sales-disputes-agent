@@ -33,7 +33,10 @@ make api            # 终端 B：人工工作台 API（:8000）
 # 6. 跑流水线演示（mock 消息 → 裁决 → 落库）
 make demo           # 终端 C：10 条消息处理，结果写入 Postgres
 
-# 7. 打开工作台
+# 7. 启动轮询调度器（持续拉取邮件/退货工单/A2Z 索赔，可选）
+make scheduler      # 常驻循环；单轮跑完（cron 友好）用：make scheduler -- --once
+
+# 8. 打开工作台
 浏览器访问 http://localhost:8000/   # 案件列表 / 详情 / 人工复核
 ```
 
@@ -53,6 +56,12 @@ curl -X POST localhost:8000/api/v1/cases/{id}/review \
 
 > ⚠️ 工作台没有案件？先确认 `make demo` 跑过（数据在 Postgres）；重跑演示前 `make reset-cases` 清空旧数据。
 
+每周退货原因报表（数据来自 cases/actions 表）：
+
+```bash
+make weekly-report   # 输出 Markdown + CSV 到 data/reports/（可挂 cron 每周一跑）
+```
+
 使用 **uv**（推荐，若已安装）替代 `make install`：
 ```bash
 uv sync            # 安装 workspace 全部包 + dev 组
@@ -70,6 +79,8 @@ uv sync            # 安装 workspace 全部包 + dev 组
 | `make mock` | 启动 mock 服务器（:8100） |
 | `make api` | 启动人工工作台 API + 工作台 UI（:8000） |
 | `make demo` | 流水线端到端演示：mock 消息 → 裁决 → 落库 |
+| `make scheduler` | 轮询调度器：常驻拉取邮件/退货工单/A2Z 索赔（`--once` 单轮，cron 友好） |
+| `make weekly-report` | 每周退货原因报表：Markdown + CSV 输出到 data/reports/ |
 | `make reset-cases` | 清空业务数据（重跑 demo 前用） |
 | `make seed-mail` | 注入测试邮件到 Mailpit |
 | `make test` | 跑测试（单元 + Postgres 集成，连不上自动 skip） |
@@ -91,11 +102,11 @@ uv sync            # 安装 workspace 全部包 + dev 组
 ├── DESIGN.md / IMPLEMENTATION.md / TECH_STACK.md   # 设计/实现/选型文档
 ├── packages/
 │   ├── core/          # Case 模型、状态机、枚举、配置、模板（asda_core）
-│   ├── rules/         # 物流异常分析 + 判定决策表 R1-R6（asda_rules）
+│   ├── rules/         # 物流异常分析 + 判定决策表 R1-R7（asda_rules）
 │   ├── risk/          # 风险评分 + 硬闸门 G1-G5（asda_risk）
 │   ├── llm/           # LLM 客户端：LangChain（默认）/ OpenAI 直连 + PromptStore（asda_llm）
-│   ├── connectors/    # Connector 协议 + Mock 实现（asda_connectors）
-│   ├── repo/          # SQLAlchemy 仓储：Case/证据/动作/审计 + 迁移器（asda_repo）
+│   ├── connectors/    # Connector 协议 + Mock/IMAP/Mailpit 实现 + 轮询调度器（asda_connectors）
+│   ├── repo/          # SQLAlchemy 仓储：Case/证据/动作/审计/游标 + 周报聚合 + 迁移器（asda_repo）
 │   ├── executors/     # 动作执行器：幂等键 + actions 落库 + 重试（asda_executors）
 │   ├── rag/           # 政策 RAG：embedding/入库/检索/校验/抓取（asda_rag）
 │   └── pipeline/      # LangGraph 流水线编排（asda_pipeline）
@@ -104,15 +115,16 @@ uv sync            # 安装 workspace 全部包 + dev 组
 │   ├── docker-compose.yml          # Postgres(pgvector)/Redis/Mailpit
 │   ├── mock/mock_server.py         # 假 SP-API + 物流 + 索赔 + 库存
 │   ├── mock/seed_mail.py           # 测试邮件注入
-│   └── db/migrations/              # SQL 迁移
+│   └── db/migrations/              # SQL 迁移（含 0004 poll_cursors）
 ├── data/
 │   ├── fixtures/       # 合成测试数据（订单/物流/消息/政策/索赔）
 │   ├── policies/       # 政策运营：sources.json / coverage_target / 模板 / 草稿
-│   ├── prompts/        # LLM system prompt 模板（adjudicate/图片/翻译/抽取）
+│   ├── prompts/        # LLM system prompt 模板（裁决/图片/翻译/抽取/意图信号）
 │   ├── templates/      # 通知邮件模板（refund/replacement/reject/investigate）
+│   ├── reports/        # 每周报表产物（weekly-*.md/csv，gitignore）
 │   └── eval/           # 评估集（seed_cases.jsonl）
-├── scripts/            # demo/smoke/migrate/env_check/政策工具
-└── tests/              # pytest 测试（100 个）
+├── scripts/            # demo/scheduler/weekly_report/smoke/migrate/政策工具
+└── tests/              # pytest 测试（150 个）
 ```
 
 ---
@@ -132,6 +144,11 @@ uv sync            # 安装 workspace 全部包 + dev 组
 | `ASDA_DATABASE_URL` | Postgres 连接串（docker compose 默认） |
 | `ASDA_MOCK_BASE_URL` | mock 服务器地址，默认 `http://localhost:8100` |
 | `ASDA_PROMPTS_DIR` / `ASDA_TEMPLATES_DIR` | prompt / 邮件模板目录 |
+| `ASDA_SCHEDULER_POLL_INTERVAL_S` / `ASDA_SCHEDULER_CLAIMS_INTERVAL_S` | 轮询间隔：站内信/退货/邮件 300s；A2Z 索赔 60s（72h 时限最高频） |
+| `ASDA_SCHEDULER_ONCE` | `true` = 调度器单轮跑完退出（cron 友好） |
+| `ASDA_EMAIL_CONNECTOR_TYPE` | 邮件接入：`mailpit`（开发，HTTP API）/ `imap`（生产，真实邮箱） |
+| `ASDA_MAILPIT_BASE_URL` | mailpit API 地址，默认 `http://localhost:8025` |
+| `ASDA_EMAIL_IMAP_HOST` / `PORT` / `USER` / `PASSWORD` / `FOLDER` | 生产 IMAP 邮箱配置（`imap` 类型时） |
 
 风控阈值（退款上限、物流判定、闸门阈值等 26 个变量）也全部可在 `.env` 覆盖，见 `.env.example`；改完用 `make env-check` 确认生效。
 
@@ -139,23 +156,31 @@ uv sync            # 安装 workspace 全部包 + dev 组
 
 ## 当前状态
 
-**✅ 已实现（104 测试 + ruff + mypy 全绿）**
+**✅ 已实现（150 测试 + ruff 全绿）**
 - 核心域：Case 模型、状态机、枚举、配置（任意 CWD 读 .env）、统一日志（结构化 key=value）
-- 规则引擎：物流异常识别、决策表 R1-R6（阈值可配置）
+- 规则引擎：物流异常识别（揽收超时/停滞/派送失败/退回寄件人/延迟报破损）、决策表 R1-R7（阈值可配置）——R7 退回寄件人按原因细分（地址错误/拒收→买家责任拒绝，破损/无法投递→卖家责任退款）
+- **意图信号**：六信号（reports_lost/reports_damage/wants_return/address_error/refused/threatens_review）正则快路径 + LLM 语义分类兜底（sha256 缓存、失败降级纯正则）
+- 实体抽取：订单号正则 + LLM 兜底（多平台格式，排除快递单号），抽取失败→邮件自动回复/转人工（禁止猜测）
 - 风险：加权评分、硬闸门 G1-G5、三档分流（阈值可配置）
-- LLM：LangChain 统一客户端（默认）+ OpenAI 直连备选；prompt 外部化（data/prompts）
-- 流水线：LangGraph 编排（normalize→evidence→adjudicate→risk→execute/escalate）
-- 仓储：Case/证据/动作/审计落库 Postgres，幂等去重 + 终态短路
+- LLM：LangChain 统一客户端（默认）+ OpenAI 直连备选；prompt 外部化（data/prompts，缺失 fail-fast）
+- 流水线：LangGraph 编排（normalize→evidence→adjudicate→risk→execute/escalate），LLM 调用全程 trace 进证据链（可审计回放）
+- 仓储：Case/证据/动作/审计/轮询游标落库 Postgres，幂等去重 + 终态短路
 - 执行器：幂等键 + actions 表 + 指数退避重试（agent/human 统一）
+- **轮询调度器**：多通道（邮件/站内信/退货/A2Z）独立间隔 + 游标持久化断点续拉 + A2Z 最高优先（72h 时限告警）+ once/loop 双模式（`scripts/scheduler.py`）
+- **邮件接入**：MailpitConnector（开发，HTTP API——mailpit 无 IMAP）+ ImapEmailConnector（生产，UID 游标 + UIDVALIDITY 重建检测）；邮件订单无法定位 → LLM 生成回复自动发送
+- **每周报表**：按原因/责任/渠道/状态聚合 + 环比 + 退款金额，Markdown + CSV 输出（`scripts/weekly_report.py`）
 - 人工工作台 API + **UI**：case 列表/筛选/详情/交接包/复核（confirmed/modified/rejected），浏览器访问 http://localhost:8000/
 - RAG：政策入库/检索（pgvector，marketplace/生效期过滤）+ 运营工具（模板/校验/覆盖率/变更检查/抓取草稿）
 - Mock 环境：假 SP-API/物流/索赔/库存、Mailpit 邮箱、fixtures、评估集
 
 **⏳ 待实现（可选方向）**
-1. 周报报表 API（weekly_reports 表已就绪）
-2. 评估集回归工具（data/eval/ 已有种子数据）
-3. 真实 SP-API connector（需亚马逊开发者账号）
+1. 周报报表 API（当前报表输出为文件；可加 API 端点 + 历史周报落库）
+2. 评估集回归工具（data/eval/ 已有种子数据，跑流水线对比标注算 F1）
+3. 真实 SP-API connector（需亚马逊开发者账号，接口已按同构设计）
 4. **图片分析接入流水线**（多模态破损检测，详见下方「图片分析（待接入）」说明）
+5. A2Z 辩护函生成 + 提交（mock 有端点，自动提交器/人工一键提交未接）
+6. 影子模式 / 灰度上线（影子 → 建议 → 半自动 → 全自动）
+7. 漏判审计工具（周抽样 + 漏判率红线 1% 机制）
 
 ### 图片分析（待接入）
 
