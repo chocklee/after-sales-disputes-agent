@@ -42,12 +42,15 @@ ORDER_RE = re.compile(r"\d{3}-\d{7}-\d{7}")
 # 意图信号：正则快路径（零 LLM 成本），全部未命中时由 LLM 意图分类兜底（_extract_signals）
 _REVIEW_THREAT_RE = re.compile(r"1[- ]?star|negative review|report you|bad review", re.IGNORECASE)
 _LOST_CLAIM_RE = re.compile(r"not received|never received|nicht erhalten|no recibido|jamais recu", re.IGNORECASE)
+_DAMAGE_RE = re.compile(r"broken|damaged|crack|defective|破损|损坏|开裂|坏的", re.IGNORECASE)
+_WANT_RETURN_RE = re.compile(r"want to return|would like to return|i'd like to return|请求退货|想退|退货申请", re.IGNORECASE)
 _ADDRESS_ERROR_RE = re.compile(r"wrong address|typed my address|incorrect address", re.IGNORECASE)
 
 # 进程内缓存：同文本的 LLM 信号只调一次（翻译层已有 sha256 缓存，这里按英文文本再缓存一道）
 _SIGNAL_CACHE: dict[str, dict[str, Any]] = {}
 
-_DEFAULT_SIGNALS = {"reports_lost": False, "address_error": False, "threatens_review": False, "issue_hint": ""}
+_DEFAULT_SIGNALS = {"reports_lost": False, "reports_damage": False, "wants_return": False,
+                        "address_error": False, "threatens_review": False, "issue_hint": ""}
 
 # 交接包摘要中文化（枚举 → 中文；与前端标签保持一致）
 _HANDOFF_CHANNEL_ZH = {"buyer_message": "站内信", "email": "邮件", "return_request": "退货申请", "a2z_claim": "A2Z 索赔"}
@@ -273,6 +276,8 @@ class Pipeline:
             return dict(_DEFAULT_SIGNALS)
         regex_hits = {
             "reports_lost": _LOST_CLAIM_RE.search(text) is not None,
+            "reports_damage": _DAMAGE_RE.search(text) is not None,
+            "wants_return": _WANT_RETURN_RE.search(text) is not None,
             "address_error": _ADDRESS_ERROR_RE.search(text) is not None,
             "threatens_review": _REVIEW_THREAT_RE.search(text) is not None,
         }
@@ -284,7 +289,7 @@ class Pipeline:
             if case is not None:  # 缓存命中：记录轨迹（cached 标记），不再调 LLM
                 cached_signals = _SIGNAL_CACHE[cache_key]
                 self._trace_llm(case, "analyze_signals", {"text": text[:200], "cached": True,
-                                                          "signals": {k: cached_signals.get(k) for k in ("reports_lost", "address_error", "threatens_review")}}, 0,
+                                                          "signals": {k: cached_signals.get(k) for k in ("reports_lost", "reports_damage", "wants_return", "address_error", "threatens_review")}}, 0,
                                input=text, output=cached_signals)
             return _SIGNAL_CACHE[cache_key]
 
@@ -294,7 +299,7 @@ class Pipeline:
             llm_out = await self.llm.analyze_signals(text)
             if case is not None:
                 self._trace_llm(case, "analyze_signals",
-                                {"text": text[:200], "signals": {k: llm_out.get(k) for k in ("reports_lost", "address_error", "threatens_review")}},
+                                {"text": text[:200], "signals": {k: llm_out.get(k) for k in ("reports_lost", "reports_damage", "wants_return", "address_error", "threatens_review")}},
                                 (time.perf_counter() - t0) * 1000, input=text, output=llm_out)
             signals = {**regex_hits, **llm_out}  # 合并：LLM 缺字段时保留正则/默认值
         except Exception:
@@ -315,6 +320,8 @@ class Pipeline:
         inp = RuleInput(
             bundle.logistics or analyze_shipment([], has_external_tracking=False),
             buyer_reports_lost=bundle.signals.get("reports_lost", False),
+            buyer_reports_damage=bundle.signals.get("reports_damage", False),
+            buyer_wants_return=bundle.signals.get("wants_return", False),
             buyer_address_error=bundle.signals.get("address_error", False),
             damage_photo_evidence=has_image,
             fba_return_reason_code=state["event"].get("return_reason_code"),

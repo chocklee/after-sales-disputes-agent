@@ -181,8 +181,9 @@ def test_rule_miss_with_rag_passes_policy_chunks(repo: CaseRepository, loop, eng
     ports = FakePorts()
     llm = FakeLLM()
     pipeline = Pipeline(ports=ports, llm=llm, settings=_settings(), repo=repo, rag=rag)
-    # 规则未命中场景：消息用政策内容（hash 向量检索可命中），规则层无关键词命中
-    policy_text = load_policies_file("data/fixtures/policies.json")[0]["content"]
+    # 规则未命中场景：消息用 a2z-3.2 政策内容（hash 向量检索可命中；不含破损/退货等信号关键词，避免新正则快路径命中）
+    policies = load_policies_file("data/fixtures/policies.json")
+    policy_text = next(p["content"] for p in policies if p["policy_id"] == "amz-us-a2z-3.2")
     state = run(
         loop,
         pipeline.run(

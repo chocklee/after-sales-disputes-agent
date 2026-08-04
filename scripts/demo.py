@@ -39,7 +39,8 @@ class MinimalStubLLM:
         return [{"index": e["index"], "event_type": "unknown", "reason": "stub"} for e in raw_events]
 
     async def analyze_signals(self, text: str) -> dict[str, Any]:
-        return {"reports_lost": False, "address_error": False, "threatens_review": False, "issue_hint": ""}
+        return {"reports_lost": False, "reports_damage": False, "wants_return": False,
+                "address_error": False, "threatens_review": False, "issue_hint": ""}
 
     async def extract_policy_query(self, buyer_message_en: str, category: str | None = None) -> dict[str, Any]:
         return {"query": buyer_message_en[:80], "category_hint": category}

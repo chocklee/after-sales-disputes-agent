@@ -147,7 +147,10 @@ const ANOMALY_LABEL = {
   delivery_failed: "派送失败", returned_to_sender: "退回寄件人",
   delivered_but_claimed_lost: "签收争议（买家称未收到）", late_damage_report: "延迟报破损",
 };
-const SIGNAL_LABEL = { reports_lost: "声称未收到", address_error: "地址错误", threatens_review: "威胁差评/投诉" };
+const SIGNAL_LABEL = {
+  reports_lost: "声称未收到", reports_damage: "报告破损", wants_return: "退货意愿",
+  address_error: "地址错误", threatens_review: "威胁差评/投诉",
+};
 const LLM_TOOL_LABEL = {
   translate: "翻译", analyze_signals: "意图信号抽取", adjudicate: "LLM 裁决",
   "rag.retrieve": "政策检索 (RAG)", analyze_image: "图片分析",

@@ -20,6 +20,8 @@ class RuleInput:
         logistics: LogisticsAnalysis,
         *,
         buyer_reports_lost: bool = False,
+        buyer_reports_damage: bool = False,
+        buyer_wants_return: bool = False,
         buyer_address_error: bool = False,
         buyer_refused: bool = False,
         changed_mind_after_window: bool = False,
@@ -28,6 +30,8 @@ class RuleInput:
     ) -> None:
         self.logistics = logistics
         self.buyer_reports_lost = buyer_reports_lost
+        self.buyer_reports_damage = buyer_reports_damage
+        self.buyer_wants_return = buyer_wants_return
         self.buyer_address_error = buyer_address_error
         self.buyer_refused = buyer_refused
         self.changed_mind_after_window = changed_mind_after_window
@@ -88,15 +92,17 @@ def adjudicate_by_rules(inp: RuleInput) -> Verdict | None:
         return _verdict(IssueType.NOT_AS_DESCRIBED, Liability.BUYER, "reject", "amz-us-return-4.2",
                         "派送失败且为买家地址错误：买家责任，拒绝或重新派送需买家付费")
 
-    # R4: 买家拒收 / 超退货窗口改变主意 → 买家责任
-    if inp.buyer_refused or inp.changed_mind_after_window:
+    # R4: 买家拒收 / 超退货窗口改变主意 / 明确退货意愿（且非破损非丢件）→ 买家责任
+    if inp.buyer_refused or inp.changed_mind_after_window or (
+        inp.buyer_wants_return and not inp.buyer_reports_damage and not inp.buyer_reports_lost
+    ):
         return _verdict(IssueType.NOT_AS_DESCRIBED, Liability.BUYER, "reject", "amz-us-return-4.2",
-                        "买家拒收或超窗口改变主意：买家责任，拒绝模板")
+                        "买家拒收、超窗口改变主意或明确退货意愿：买家责任，拒绝模板")
 
-    # R5: 破损 + 图片证据 + 运输窗口内报告 → 卖家责任
-    if inp.damage_photo_evidence and not inp.has_anomaly("late_damage_report"):
+    # R5: 破损（买家报告或图片证据）+ 运输窗口内报告 → 卖家责任
+    if (inp.damage_photo_evidence or inp.buyer_reports_damage) and not inp.has_anomaly("late_damage_report"):
         return _verdict(IssueType.DAMAGED, Liability.SELLER, "replacement", "amz-us-return-5.1",
-                        "运输窗口内报破损且有图片证据：卖家责任，补发或退款")
+                        "运输窗口内报破损（买家报告或图片证据）：卖家责任，补发或退款")
 
     # R6: 政策硬性条款（类目规则等）——由调用方注入专用规则；骨架预留
     return None

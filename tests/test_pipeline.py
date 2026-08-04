@@ -118,11 +118,26 @@ def test_replacement_no_stock_escalates_to_refund_suggestion():
     assert "suggest_refund" in state["handoff"].get("risk_flags", []) or state["handoff"].get("suggested_action") == "refund"
 
 
-def test_rule_miss_llm_fallback_escalates():
-    """场景7：规则未命中（正常妥投无异常）→ LLM 兜底（stub 返回 escalate）→ 转人工。"""
+def test_wants_return_rejected_by_r4():
+    """明确退货意愿（changed my mind + return）→ 意图信号 wants_return → R4 买家责任拒绝。"""
     ports = FakePorts()
     state = run(
         make_event(text="The item is okay but I changed my mind, can I return it? It arrived yesterday.",
+                   order_hint="113-1234567-8901234"),
+        ports,
+    )
+    assert state["verdict"].source == "rule"
+    assert state["verdict"].liability.value == "buyer"
+    assert state["verdict"].suggested_action == "reject"
+    signals = next(e for e in state["case"].evidence if e.evidence_type == EvidenceType.SIGNAL_ANALYSIS)
+    assert signals.payload.get("wants_return") is True
+
+
+def test_rule_miss_llm_fallback_escalates():
+    """场景7：规则未命中（正常妥投无异常、无信号）→ LLM 兜底（stub 返回 escalate）→ 转人工。"""
+    ports = FakePorts()
+    state = run(
+        make_event(text="I received the item yesterday but it looks smaller than the pictures, what should I do?",
                    order_hint="113-1234567-8901234"),
         ports,
     )
@@ -185,7 +200,7 @@ def test_llm_trace_recorded_in_evidence():
     """LLM 判定依据：规则未命中时，调用轨迹（工具+依据+耗时）进证据链。"""
     ports = FakePorts()
     state = run(
-        make_event(text="The item is okay but I changed my mind, can I return it? It arrived yesterday.",
+        make_event(text="I received the item yesterday but it looks smaller than the pictures, what should I do?",
                    order_hint="113-1234567-8901234"),
         ports,
     )
@@ -199,10 +214,10 @@ def test_llm_trace_recorded_in_evidence():
     assert adj["ms"] >= 0
     assert adj["issue"] == "other" and adj["liability"] == "undetermined"  # 依据=裁决结论
     # 模型完整输入/输出已记录（UI 折叠展示）
-    assert adj["input"]["buyer_message_en"].startswith("The item is okay")
+    assert adj["input"]["buyer_message_en"].startswith("I received the item")
     assert adj["output"]["issue_type"] == "other" and adj["output"]["source"] == "llm"
     sig = next(e.payload for e in calls if e.payload["tool"] == "analyze_signals")
-    assert sig["input"].startswith("The item is okay")  # 输入=消息全文
+    assert sig["input"].startswith("I received the item")  # 输入=消息全文
     assert isinstance(sig["output"], dict) and "reports_lost" in sig["output"]
 
 
@@ -319,7 +334,7 @@ def test_rag_query_refined_by_llm_before_retrieve():
     rag = FakeRag()
     pipeline = Pipeline(ports=ports, llm=RefineLLM(), settings=get_settings(), rag=rag)
     state = asyncio.run(pipeline.run(make_event(
-        text="The phone case arrived broken with a crack on the corner, can you send a replacement?",
+        text="The phone case arrived but the color looks different from the listing photos, is this normal?",
         order_hint="113-1234567-8901234",
     )))
     # 规则未命中 → 先提炼再检索：rag 收到的 query 是提炼结果，不是原文
@@ -355,3 +370,18 @@ def test_raw_carrier_tracking_normalized_through_pipeline():
     # 已签收+买家称未收到 → R1 争议
     assert state["verdict"].liability.value == "buyer"
     assert state["case"].status == CaseStatus.AWAITING_HUMAN
+
+
+def test_reports_damage_without_photo_hits_r5():
+    """买家明确报告破损（无图片）→ reports_damage 信号 → R5 卖家责任补发。"""
+    ports = FakePorts()
+    state = run(
+        make_event(text="The mug is broken when I opened the box, the handle fell off.",
+                   order_hint="113-1234567-8901234"),
+        ports,
+    )
+    signals = next(e for e in state["case"].evidence if e.evidence_type == EvidenceType.SIGNAL_ANALYSIS)
+    assert signals.payload.get("reports_damage") is True
+    assert state["verdict"].source == "rule"
+    assert state["verdict"].liability.value == "seller"
+    assert state["verdict"].suggested_action == "replacement"
