@@ -20,3 +20,6 @@ build/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# 白板画布缓存（Code 白板本地文件，不入库）
+.kun-canvas/
