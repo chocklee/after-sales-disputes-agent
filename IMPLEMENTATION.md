@@ -940,6 +940,28 @@ cron: scheduler 内部 cron（邮件轮询 5min、A2Z 时限扫描 1min、周报
 
 设计里两者统一进 case 管道，差异只体现在 `stores.config` 的时限与金额参数上。
 
+**售后五能力 API 明细**（本项目 connector 需要实现的能力，按平台列具体 API 体系；✅ 官方 API 支持 / 🔶 部分或受限 / ❌ 无）：
+
+| 平台 | 官方 API 体系 | 订单查询 | 买家消息 | 退货工单 | 纠纷/索赔 | 退款执行 |
+|---|---|---|---|---|---|---|
+| 亚马逊 | Selling Partner API | ✅ | ✅ | ✅ | ✅ A-to-Z | ✅ |
+| eBay | Sell API + Post-Order API | ✅ | ✅ 会员消息 | ✅ Post-Order | ✅ Case API | ✅ |
+| TikTok Shop | Partner API（卖家端） | ✅ | ✅ 客服消息 | ✅ | ✅ 争议 | ✅ |
+| Shopee | Open Platform | ✅ | ✅ 聊聊 Chat | ✅ | 🔶 需卖家中心 | ✅ |
+| 速卖通 AliExpress | Open Platform | ✅ | ✅ | ✅ | ✅ 纠纷 | ✅ |
+| Lazada | Open Platform | ✅ | ✅ IM | ✅ RMA | 🔶 | ✅ |
+| 美客多 Mercado Libre | Mercado Libre API | ✅ | ✅ | ✅ | ✅ claims | ✅ |
+| 沃尔玛 Walmart | Marketplace API | ✅ | 🔶 仅邮件 | ✅ | 🔶 | ✅ |
+| Wish | Merchant API | ✅ | ✅ | 🔶 | ❌ | ✅ |
+| Etsy | Open API v3 | ✅ | ✅ 对话 | ✅ | 🔶 | ✅ |
+| Temu 半托管 | 半托管 OpenAPI | ✅ | ❌ | 🔶 有限 | ❌ 平台全权 | ❌ 全托管 |
+| Shein | 半托管卖家 API | 🔶 有限 | ❌ | ❌ | ❌ | ❌ |
+
+**接入分档**：
+- **第一梯队（售后链路完整，值得接）**：eBay（接口最成熟，与亚马逊结构最像）、TikTok Shop（新流量，退货/争议/客服消息齐全）、速卖通 / Shopee（开放平台文档规范）
+- **第二梯队（能用但有限制）**：美客多（拉美主战场）、Lazada、沃尔玛（消息通道弱，客服只能邮件）
+- **不建议**：Temu 全托管（卖家无售后权，平台全权处理；仅半托管部分可用）、Shein（开放度最低）、Wish（平台衰退）
+
 ### 17.3 新增平台的标准步骤（checklist）
 
 1. **建 store**：`marketplace=ebay`（等），命名空间隔离自动生效
@@ -960,6 +982,7 @@ cron: scheduler 内部 cron（邮件轮询 5min、A2Z 时限扫描 1min、周报
 | 站内信内容合规 | 各平台模板规则不同，模板引擎按 marketplace 选择模板族 |
 | 多币种 | 表已带 `currency`；退款限额按币种配置（`stores.config.autoRefundLimit` 可覆盖） |
 | 绩效处罚 | A2Z/eBay case 影响店铺绩效分 → 转人工阈值可更保守 |
+| 各平台条款差异 | eBay 30 天善意退货 + INR/INAD 纠纷时限；TikTok Shop 售后政策按地区（美/英/东南亚）差异大；速卖通纠纷仲裁机制与 A-to-Z 差异大 → 政策条款按 marketplace 入库，R 规则保持平台无关骨架，引用全靠 RAG |
 
 ### 17.5 建议接入顺序（按性价比）
 
@@ -967,6 +990,8 @@ cron: scheduler 内部 cron（邮件轮询 5min、A2Z 时限扫描 1min、周报
 2. **PayPal/Stripe 拒付（独立站 + 平台店通用）**——支付侧纠纷是全渠道卖家的共同痛点，且举证模板化程度高
 3. **速卖通**（举证时限短，Agent 的"自动生成举证"价值最大）
 4. Wish / Etsy / TikTok Shop（按业务量排）
+
+> 分档参考（按 API 能力完整度，与上面的接入顺序互补）：第一梯队 eBay / TikTok Shop / 速卖通 / Shopee（五能力齐全）；第二梯队美客多 / Lazada / 沃尔玛（有限制）；不建议 Temu 全托管 / Shein / Wish（见 §17.2 明细表）。
 
 ---
 
