@@ -79,6 +79,38 @@ function renderAdjudicateInput(inp) {
   return `<table class="io-tbl io-kv"><tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join("")}</tbody></table>`;
 }
 
+function renderRagOutput(chunks) {
+  // 政策检索模型输出：命中条款表格（ID/原文/相似度）；空结果显示提示
+  if (!Array.isArray(chunks) || chunks.length === 0) {
+    return '<span class="muted">无（未检索到政策）</span>';
+  }
+  const rows = chunks.map((c) =>
+    `<tr><td>${esc(c.policy_id || "")}</td><td class="tbl-text">${esc(c.content || "")}</td><td>${c.score ?? ""}</td></tr>`
+  ).join("");
+  return `<table class="io-tbl"><thead><tr><th>政策ID</th><th>原文</th><th>相似度</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderAdjudicateOutput(v) {
+  // LLM 裁决模型输出：判定字段表格 + 政策引用子表 + 中英理由
+  if (!v || typeof v !== "object") return fmtKV(v);
+  const boolText = (x) => (x ? "是" : "否");
+  const rows = [
+    ["问题类型", esc(ISSUE_LABEL[v.issue_type] || v.issue_type || "—")],
+    ["责任归属", esc(LIABILITY_LABEL[v.liability] || v.liability || "—")],
+    ["建议动作", esc(ACTION_LABEL[v.suggested_action] || v.suggested_action || "—")],
+    ["置信度", esc(String(v.confidence ?? "—"))],
+    ["需人工", boolText(v.needs_human)],
+    ["判定来源", v.source === "rule" ? "规则引擎" : v.source === "llm" ? "LLM 裁决" : esc(v.source || "—")],
+  ];
+  const citations = (v.policy_citations || []).map((c) =>
+    `<tr><td>${esc(c.policy_id || "")}</td><td>${esc(c.relevance || "")}</td></tr>`
+  ).join("");
+  return `<table class="io-tbl io-kv"><tbody>${rows.map(([k, val]) => `<tr><th>${esc(k)}</th><td>${val}</td></tr>`).join("")}</tbody></table>`
+    + (citations ? `<table class="io-tbl" style="margin-top:6px"><thead><tr><th>政策引用</th><th>相关性</th></tr></thead><tbody>${citations}</tbody></table>` : "")
+    + (v.reason_zh ? `<div class="io-sub">理由(中)</div><div class="io-text">${esc(v.reason_zh)}</div>` : "")
+    + (v.reason_en ? `<div class="io-sub">理由(EN)</div><div class="io-text">${esc(v.reason_en)}</div>` : "");
+}
+
 function fmtKV(obj, depth = 0) {
   // 模型输入/输出可读渲染：key: value 行 + 嵌套缩进（不裸 JSON）
   if (obj == null) return '<span class="muted">—</span>';
@@ -268,7 +300,11 @@ function renderEvidenceList(evidence) {
         const ioBlock = (p.input !== undefined || p.output !== undefined)
           ? `<div class="io">
               ${p.input !== undefined ? `<details class="ev-raw"${p.tool === "adjudicate" ? " open" : ""}><summary>模型输入</summary><div class="io-box">${p.tool === "adjudicate" ? renderAdjudicateInput(p.input) : fmtKV(p.input)}</div></details>` : ""}
-              ${p.output !== undefined ? `<details class="ev-raw"><summary>模型输出</summary><div class="io-box">${fmtKV(p.output)}</div></details>` : ""}
+              ${p.output !== undefined ? `<details class="ev-raw"><summary>模型输出</summary><div class="io-box">${
+                p.tool === "rag.retrieve" ? renderRagOutput(p.output)
+                : p.tool === "adjudicate" ? renderAdjudicateOutput(p.output)
+                : fmtKV(p.output)
+              }</div></details>` : ""}
             </div>` : "";
         return evSection(`${head}<div class="ev-line">${kindBadge} ${okBadge}
           <span class="ev-title">${esc(tool)}</span><span class="muted">${ms}</span></div>
