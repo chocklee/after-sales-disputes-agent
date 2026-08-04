@@ -183,9 +183,26 @@ class Pipeline:
         case.transition(CaseStatus.EVIDENCE_COLLECTING)
 
         text = event.get("text") or ""
-        # 订单号：事件 hint 优先，其次正则抽取（抽取失败 → 邮件自动回复 / 其他转人工）
+        # 订单号：事件 hint 优先 → 正则抽取 → LLM 抽取兜底（多平台格式；仍失败 → 邮件自动回复 / 其他转人工）
         match = ORDER_RE.search(text)
         order_number = event.get("order_hint") or (match.group(0) if match else None)
+        if not order_number:
+            try:
+                t0 = time.perf_counter()
+                llm_extract = await self.llm.extract_order(text)
+                candidates = [o for o in (llm_extract.get("order_numbers") or []) if o]
+                if candidates:
+                    order_number = candidates[0]
+                    self._trace_llm(case, "extract_order",
+                                    {"text": text[:200], "candidates": candidates,
+                                     "confidence": llm_extract.get("confidence")},
+                                    (time.perf_counter() - t0) * 1000, input=text, output=llm_extract)
+                else:
+                    self._trace_llm(case, "extract_order", {"text": text[:200], "candidates": []},
+                                    (time.perf_counter() - t0) * 1000, input=text, output=llm_extract)
+            except Exception:
+                self._trace_llm(case, "extract_order", {"text": text[:200], "error": "failed"},
+                                0, ok=False, input=text)
         case.order_number = order_number
         if not order_number:
             if case.channel == Channel.EMAIL:
@@ -463,7 +480,6 @@ class Pipeline:
         skus = [i.get("sku", "") for i in order.get("items", [])]
         sku_in_manual_review = any(s in self.settings.manual_review_sku_list for s in skus)
 
-        text = (bundle.messages[0].get("translated_text") or "") if bundle.messages else ""
         gates = hard_gates(
             amount=amount,
             auto_refund_limit=self.settings.auto_refund_limit,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from asda_core.config import get_settings
 from asda_core.enums import CaseStatus, EvidenceType, RiskBand
@@ -144,6 +145,36 @@ def test_rule_miss_llm_fallback_escalates():
     assert state["verdict"].source == "llm"
     assert state["case"].status == CaseStatus.AWAITING_HUMAN
     assert ports.calls == []
+
+
+def test_llm_extract_order_fallback_on_regex_miss():
+    """订单号正则未命中（平台格式差异）→ LLM 抽取兜底 → 订单定位成功，正常走裁决。"""
+
+    class EBayOrderLLM(FakeLLM):
+        async def extract_order(self, text: str) -> dict[str, Any]:
+            self.extract_order_calls += 1
+            return {"order_numbers": ["113-1234567-8901234"], "confidence": 0.95}
+
+    ports = FakePorts()
+    llm = EBayOrderLLM()
+    state = run(
+        make_event(text="My eBay order 9876543210 arrived broken yesterday, please help."),
+        ports,
+        llm=llm,
+    )
+    assert llm.extract_order_calls == 1  # 正则未命中 → LLM 兜底被调用
+    assert state["case"].order_number == "113-1234567-8901234"
+    # 订单定位成功：R5（破损）命中 → 自动补发 close（而非 order_not_found 转人工）
+    assert state["case"].status == CaseStatus.CLOSED
+    assert state["verdict"].source == "rule"
+
+
+def test_regex_order_short_circuits_llm_extract():
+    """订单号正则命中 → 零 LLM 成本，extract_order 兜底不被调用。"""
+    ports = FakePorts()
+    llm = FakeLLM()
+    run(make_event(text=DE_LOST_TEXT), ports, llm=llm)  # 文本内含 113-4455667-8901234（亚马逊格式）
+    assert llm.extract_order_calls == 0
 
 
 def test_llm_signals_catch_regex_miss():

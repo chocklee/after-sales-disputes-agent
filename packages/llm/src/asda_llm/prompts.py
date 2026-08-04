@@ -4,6 +4,7 @@
     adjudicate.md      裁决器
     image_analysis.md  图片破损分析
     extract_order.md   订单号抽取
+    signals.md         意图信号分类（正则未命中时的 LLM 兜底）
     translate.md       翻译（占位符 {target_lang}）
 
 加载后缓存；文件缺失 → fail fast（抛 LLMError），避免静默用旧 prompt。
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from asda_llm.errors import LLMError  # noqa: F401  # re-export 供调用方使用
 
-REQUIRED_PROMPTS = ("adjudicate", "image_analysis", "extract_order", "translate")
+REQUIRED_PROMPTS = ("adjudicate", "image_analysis", "extract_order", "signals", "translate")
 
 
 class PromptStore:

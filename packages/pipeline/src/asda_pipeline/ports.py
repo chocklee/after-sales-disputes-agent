@@ -46,6 +46,10 @@ class LLMPorts(Protocol):
         """邮件回复生成：订单无法定位时，LLM 分析买家邮件并生成回复正文（英文）。"""
         ...
 
+    async def extract_order(self, text: str) -> dict[str, Any]:
+        """订单号抽取兜底：正则未命中时 LLM 从消息中识别订单号（多平台格式），返回 {order_numbers, confidence}。"""
+        ...
+
     async def adjudicate(
         self,
         *,

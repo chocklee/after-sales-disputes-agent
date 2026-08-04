@@ -64,6 +64,7 @@ class FakeLLM:
     def __init__(self, translate_map: dict[str, str] | None = None) -> None:
         self.last_adjudicate_kwargs: dict[str, Any] | None = None
         self.analyze_signals_calls = 0  # 测试断言：正则命中时应为 0（LLM 兜底不触发）
+        self.extract_order_calls = 0  # 订单号正则命中时也应保持 0
         self.translate_map = translate_map or {
             "Ich habe meine Bestellung 113-4455667-8901234 immer noch nicht erhalten. Wo ist das Paket? Seit zwei Wochen keine Aktualisierung. Bitte erstatten oder neu senden.":
             "I still have not received my order 113-4455667-8901234. No update for two weeks. Please refund or reship.",
@@ -77,7 +78,7 @@ class FakeLLM:
                 "package_damage_visible": False, "confidence": 0.3, "summary_en": "stub"}
 
     async def draft_email_reply(self, buyer_message_en: str, context: str = "") -> str:
-        return f"Thank you for contacting us. We could not locate your order from the email. Please reply with your order number so we can assist. (stub)"
+        return "Thank you for contacting us. We could not locate your order from the email. Please reply with your order number so we can assist. (stub)"
 
     async def normalize_tracking_events(self, raw_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """物流归一化替身：未知事件按关键词粗判（测试验证 LLM 兜底被调用）。"""
@@ -110,6 +111,13 @@ class FakeLLM:
             "threatens_review": any(k in low for k in ["feedback", "everyone should know", "scam", "file a claim"]),
             "issue_hint": "stub",
         }
+
+    async def extract_order(self, text: str) -> dict[str, Any]:
+        """订单号抽取替身：正则兜底（亚马逊格式），模拟 LLM 识别多平台订单号。"""
+        self.extract_order_calls += 1
+        import re
+        m = re.search(r"\d{3}-\d{7}-\d{7}", text)
+        return {"order_numbers": [m.group(0)] if m else [], "confidence": 0.9 if m else 0.0}
 
     async def adjudicate(self, **kwargs: Any) -> Verdict:
         """规则未命中时的兜底：证据不足 → 转人工（与产品 LLM 契约一致）。"""
