@@ -289,3 +289,6 @@ body {
   margin: 6px 0 2px;
 }
 .io-sub:first-child { margin-top: 0; }
+
+/* ---------- 合并卡片条目分隔线 ---------- */
+.ev-sep { border-top: 1px dashed var(--border); margin: 8px 0; }

@@ -168,18 +168,17 @@ function evSection(inner, raw) {
 
 function renderEvidenceList(evidence) {
   const list = evidence || [];
-  // 意图信号抽取的调用详情（llm_call）合并进"意图信号"卡片，不再单独展示
+  // 意图信号抽取的调用详情合并进"意图信号"卡片；政策引用与 LLM 调用分别合并成组展示
   const sigCalls = list.filter((e) => e.evidence_type === "llm_call" && e.payload.tool === "analyze_signals");
+  const citations = list.filter((e) => e.evidence_type === "policy_citation");
+  const llmCalls = list.filter((e) => e.evidence_type === "llm_call" && e.payload.tool !== "analyze_signals");
+  const others = list.filter((e) => e.evidence_type !== "policy_citation" && e.evidence_type !== "llm_call");
 
-  return list.map((e) => {
+  const parts = others.map((e) => {
     const p = e.payload || {};
     const raw = JSON.stringify(p, null, 1);
     const head = `<div class="ev-head"><span class="e-type">${esc(EVIDENCE_LABEL[e.evidence_type] || e.evidence_type)}</span>
       <span class="muted">${fmtTime(e.created_at)}</span></div>`;
-
-    if (e.evidence_type === "llm_call" && p.tool === "analyze_signals") {
-      return "";  // 已合并进 signal_analysis 卡片
-    }
 
     switch (e.evidence_type) {
       case "message_text":
@@ -272,53 +271,6 @@ function renderEvidenceList(evidence) {
           + (p.summary_en ? `<div class="muted">${esc(p.summary_en)}</div>` : ""), raw);
       }
 
-      case "llm_call": {
-        // LLM/RAG 工具调用轨迹：工具名 + 依据摘要 + 耗时（判定依据审计）
-        const tool = LLM_TOOL_LABEL[p.tool] || p.tool || "—";
-        // 区分工具类型：adjudicate 才是判定来源；其余是证据采集辅助工具
-        const kindBadge = p.tool === "adjudicate"
-          ? `<span class="badge" style="background:var(--blue-bg);color:var(--blue)">裁决</span>`
-          : `<span class="badge" style="background:var(--gray-bg);color:var(--gray)">辅助</span>`;
-        const okBadge = p.ok === false ? `<span class="badge red">失败</span>` : `<span class="badge green">成功</span>`;
-        const ms = p.ms != null ? `${p.ms}ms` : "";
-        let basis = "";
-        if (p.tool === "rag.retrieve") {
-          basis = `检索到 ${p.hits ?? 0} 条政策：${esc((p.policy_ids || []).join(", ") || "无")}`;
-        } else if (p.tool === "adjudicate") {
-          basis = `判定 ${esc(ISSUE_LABEL[p.issue] || p.issue || "—")} / ${esc(LIABILITY_LABEL[p.liability] || p.liability || "—")} · ${esc(ACTION_LABEL[p.action] || p.action || "—")} · 置信度 ${p.confidence ?? "—"}`
-            + (p.citations?.length ? ` · 引用 ${esc(p.citations.join(", "))}` : "")
-            + (p.policy_chunks != null ? ` · 依据 ${p.policy_chunks} 条政策` : "");
-        } else if (p.tool === "analyze_signals") {
-          const s = p.signals || {};
-          basis = `${esc(p.text || "").slice(0, 80)} → ${["reports_lost", "address_error", "threatens_review"]
-            .filter((k) => s[k]).map((k) => SIGNAL_LABEL[k]).join("、") || "无信号"}`;
-        } else if (p.tool === "translate") {
-          basis = `${p.chars_in ?? "—"} 字符 → ${p.chars_out ?? "—"} 字符`;
-        }
-        if (p.error) basis += ` · 错误：${esc(p.error)}`;
-        // 模型完整输入/输出（默认折叠，可回放审计）；裁决输入用表格展示
-        const ioBlock = (p.input !== undefined || p.output !== undefined)
-          ? `<div class="io">
-              ${p.input !== undefined ? `<details class="ev-raw"${p.tool === "adjudicate" ? " open" : ""}><summary>模型输入</summary><div class="io-box">${p.tool === "adjudicate" ? renderAdjudicateInput(p.input) : fmtKV(p.input)}</div></details>` : ""}
-              ${p.output !== undefined ? `<details class="ev-raw"><summary>模型输出</summary><div class="io-box">${
-                p.tool === "rag.retrieve" ? renderRagOutput(p.output)
-                : p.tool === "adjudicate" ? renderAdjudicateOutput(p.output)
-                : fmtKV(p.output)
-              }</div></details>` : ""}
-            </div>` : "";
-        return evSection(`${head}<div class="ev-line">${kindBadge} ${okBadge}
-          <span class="ev-title">${esc(tool)}</span><span class="muted">${ms}</span></div>
-          ${basis ? `<div class="muted">${basis}</div>` : ""}${ioBlock}`, raw);
-      }
-
-      case "policy_citation": {
-        // 政策引用：ID + 相关性 + 原文（折叠展示全文）
-        const full = p.content ? `<details class="ev-raw"><summary>政策原文（${p.content.length} 字）</summary>
-          <div class="cit-full">${esc(p.content)}</div></details>` : "";
-        return evSection(`${head}<div class="ev-line"><span class="ev-title">${esc(p.policy_id || "—")}</span>
-          <span class="muted">${esc(p.relevance || "")}</span></div>${full}`, raw);
-      }
-
       default: {
         // 未知类型降级：按 key: value 平铺（不再裸 JSON）
         const rows = Object.entries(p).map(([k, v]) => {
@@ -328,7 +280,72 @@ function renderEvidenceList(evidence) {
         return evSection(`${head}${rows || `<div class="muted">无内容</div>`}`, raw);
       }
     }
-  }).join("") || `<div class="muted">无证据记录</div>`;
+  }).filter(Boolean);
+
+  if (citations.length) parts.push(renderCitationGroup(citations));
+  if (llmCalls.length) parts.push(renderLlmCallGroup(llmCalls));
+  return parts.join("") || `<div class="muted">无证据记录</div>`;
+}
+
+/* ---------- 政策引用合并展示（多条引用一张卡） ---------- */
+
+function renderCitationGroup(citations) {
+  const body = citations.map((e) => {
+    const p = e.payload || {};
+    const full = p.content ? `<details class="ev-raw"><summary>政策原文（${p.content.length} 字）</summary>
+      <div class="cit-full">${esc(p.content)}</div></details>` : "";
+    return `<div class="ev-line"><span class="ev-title">${esc(p.policy_id || "—")}</span>
+      <span class="muted">${esc(p.relevance || "")}</span></div>${full}`;
+  }).join('<div class="ev-sep"></div>');
+  return `<div class="ev-card"><div class="ev-head"><span class="e-type">政策引用</span>
+    <span class="muted">${citations.length} 条</span></div>${body}</div>`;
+}
+
+/* ---------- LLM 调用合并展示（多次调用一张卡） ---------- */
+
+function renderLlmCallGroup(calls) {
+  const body = calls.map((e) => {
+    const p = e.payload || {};
+    const raw = JSON.stringify(p, null, 1);
+    const tool = LLM_TOOL_LABEL[p.tool] || p.tool || "—";
+    // 区分工具类型：adjudicate 才是判定来源；其余是证据采集辅助工具
+    const kindBadge = p.tool === "adjudicate"
+      ? `<span class="badge" style="background:var(--blue-bg);color:var(--blue)">裁决</span>`
+      : `<span class="badge" style="background:var(--gray-bg);color:var(--gray)">辅助</span>`;
+    const okBadge = p.ok === false ? `<span class="badge red">失败</span>` : `<span class="badge green">成功</span>`;
+    const ms = p.ms != null ? `${p.ms}ms` : "";
+    let basis = "";
+    if (p.tool === "rag.retrieve") {
+      basis = `检索到 ${p.hits ?? 0} 条政策：${esc((p.policy_ids || []).join(", ") || "无")}`;
+    } else if (p.tool === "adjudicate") {
+      basis = `判定 ${esc(ISSUE_LABEL[p.issue] || p.issue || "—")} / ${esc(LIABILITY_LABEL[p.liability] || p.liability || "—")} · ${esc(ACTION_LABEL[p.action] || p.action || "—")} · 置信度 ${p.confidence ?? "—"}`
+        + (p.citations?.length ? ` · 引用 ${esc(p.citations.join(", "))}` : "")
+        + (p.policy_chunks != null ? ` · 依据 ${p.policy_chunks} 条政策` : "");
+    } else if (p.tool === "translate") {
+      basis = `${p.chars_in ?? "—"} 字符 → ${p.chars_out ?? "—"} 字符`;
+    } else if (p.tool === "extract_policy_query") {
+      basis = `提炼检索词：${esc(p.query || "")}`;
+    } else if (p.tool === "tracking_normalize") {
+      basis = `归一化 ${p.unknown_count ?? "—"} 条未知事件 → ${p.resolved ?? "—"} 条解析`;
+    }
+    if (p.error) basis += ` · 错误：${esc(p.error)}`;
+    // 模型完整输入/输出（默认折叠，可回放审计）；裁决输入用表格展示
+    const ioBlock = (p.input !== undefined || p.output !== undefined)
+      ? `<div class="io">
+          ${p.input !== undefined ? `<details class="ev-raw"${p.tool === "adjudicate" ? " open" : ""}><summary>模型输入</summary><div class="io-box">${p.tool === "adjudicate" ? renderAdjudicateInput(p.input) : fmtKV(p.input)}</div></details>` : ""}
+          ${p.output !== undefined ? `<details class="ev-raw"><summary>模型输出</summary><div class="io-box">${
+            p.tool === "rag.retrieve" ? renderRagOutput(p.output)
+            : p.tool === "adjudicate" ? renderAdjudicateOutput(p.output)
+            : fmtKV(p.output)
+          }</div></details>` : ""}
+        </div>` : "";
+    return `<div class="ev-line">${kindBadge} ${okBadge}
+        <span class="ev-title">${esc(tool)}</span><span class="muted">${ms}</span></div>
+        ${basis ? `<div class="muted">${basis}</div>` : ""}${ioBlock}
+        <details class="ev-raw"><summary>查看原始数据</summary><pre>${esc(raw)}</pre></details>`;
+  }).join('<div class="ev-sep"></div>');
+  return `<div class="ev-card"><div class="ev-head"><span class="e-type">LLM 调用</span>
+    <span class="muted">${calls.length} 次</span></div>${body}</div>`;
 }
 
 let currentCaseId = null;
