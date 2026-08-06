@@ -31,7 +31,7 @@ from asda_rules import RuleInput, TrackingEvent, adjudicate_by_rules, analyze_sh
 from asda_rules.normalize import normalize_tracking
 from langgraph.graph import END, StateGraph
 
-from asda_pipeline.evidence import EvidenceBundle, compute_evidence_score, damage_report_delay_days
+from asda_pipeline.evidence import EvidenceBundle, ImageAnalysis, compute_evidence_score, damage_report_delay_days
 from asda_pipeline.ports import EvidencePorts, LLMPorts
 from asda_pipeline.templates import TemplateStore
 
@@ -252,10 +252,33 @@ class Pipeline:
                 no_pickup_threshold_hours=self.settings.logistics_no_pickup_hours,
             )
 
+        # 图片分析：image 附件 → 下载 → 多模态破损检测（失败降级不阻塞；带 trace 审计）
+        image_analyses: list[ImageAnalysis] = []
+        for att in event.get("attachments") or []:
+            if att.get("type") != "image" or not att.get("uri"):
+                continue
+            t0 = time.perf_counter()
+            try:
+                img_bytes = await self.ports.get_attachment(att["uri"])
+                if not img_bytes:
+                    self._trace_llm(case, "analyze_image", {"uri": att["uri"], "error": "download_failed"}, 0, ok=False)
+                    continue
+                raw = await self.llm.analyze_image(img_bytes)
+                analysis = ImageAnalysis(image_ref=att["uri"], **{k: raw.get(k) for k in (
+                    "has_damage", "damage_type", "damage_severity", "package_damage_visible", "confidence", "summary_en")})
+                self._trace_llm(case, "analyze_image",
+                                {"uri": att["uri"], "has_damage": analysis.has_damage,
+                                 "damage_type": analysis.damage_type, "confidence": analysis.confidence},
+                                (time.perf_counter() - t0) * 1000, input={"uri": att["uri"], "bytes": len(img_bytes)}, output=raw)
+                image_analyses.append(analysis)
+            except Exception as e:  # noqa: BLE001 —— 下载/分析失败降级：判定仍可基于买家描述 + has_image
+                self._trace_llm(case, "analyze_image", {"uri": att["uri"], "error": "failed", "detail": str(e)[:300]}, 0, ok=False)
+
         bundle = EvidenceBundle(
             order=order,
             logistics=logistics,
             tracking=tracking,
+            images=image_analyses,
             messages=[{**event, "translated_text": translated}],
             buyer_profile=event.get("buyer"),
             signals=signals,
@@ -266,8 +289,10 @@ class Pipeline:
             case.add_evidence(EvidenceType.TRACKING_EVENTS, tracking)
         if logistics is not None:
             case.add_evidence(EvidenceType.LOGISTICS_EVENT, logistics.model_dump())
+        for a in image_analyses:
+            case.add_evidence(EvidenceType.IMAGE_ANALYSIS, a.model_dump())
         anomalies = [a.type for a in logistics.anomalies] if logistics else []
-        logger.info(f"evidence.collected {kv(case_id=case.id, order=order_number, tracking=bool(logistics), anomalies=anomalies)}")
+        logger.info(f"evidence.collected {kv(case_id=case.id, order=order_number, tracking=bool(logistics), anomalies=anomalies, images=len(image_analyses))}")
         return {"bundle": bundle}
 
     async def _email_order_not_found(self, case: Case, event: dict[str, Any], text: str, reason: str) -> dict[str, Any]:

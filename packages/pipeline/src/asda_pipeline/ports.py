@@ -12,6 +12,9 @@ class EvidencePorts(Protocol):
 
     async def get_tracking_by_order(self, order_number: str) -> dict[str, Any] | None: ...
 
+    async def get_attachment(self, uri: str) -> bytes | None:
+        """下载附件字节（买家消息里的图片/文档）；查无返回 None（图片分析降级，不阻塞流水线）。"""
+
     async def refund(self, order_id: str, amount: float) -> dict[str, Any]: ...
 
     async def replacement(self, order_id: str, sku: str, quantity: int = 1) -> dict[str, Any]: ...

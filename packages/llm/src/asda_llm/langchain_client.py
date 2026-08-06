@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +26,11 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field, SecretStr
 
+from asda_llm.client import guess_image_mime
 from asda_llm.errors import LLMError
 from asda_llm.prompts import PromptStore
+
+_MARKDOWN_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 
 class _ImageAnalysisOut(BaseModel):
@@ -185,21 +189,38 @@ class LangChainLLMClient:
 
     async def analyze_image(self, image_bytes: bytes) -> dict[str, Any]:
         b64 = base64.b64encode(image_bytes).decode()
-        structured = self._vision_chat.with_structured_output(_ImageAnalysisOut)
-        result = await structured.ainvoke(
-            [
-                SystemMessage(content=self._prompts.get("image_analysis")),
-                HumanMessage(
-                    content=[
-                        {"type": "text", "text": "分析这张商品照片是否存在运输破损。"},
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
-                    ]
-                ),
-            ]
-        )
-        if not isinstance(result, _ImageAnalysisOut):
-            raise LLMError(f"图片分析结构化输出类型异常: {type(result)}")
-        return result.model_dump()
+        messages = [
+            SystemMessage(content=self._prompts.get("image_analysis")),
+            HumanMessage(
+                content=[
+                    {"type": "text", "text": "分析这张商品照片是否存在运输破损。"},
+                    {"type": "image_url", "image_url": {"url": f"data:{guess_image_mime(image_bytes)};base64,{b64}"}},
+                ]
+            ),
+        ]
+        try:
+            structured = self._vision_chat.with_structured_output(_ImageAnalysisOut)
+            result = await structured.ainvoke(messages)
+            if not isinstance(result, _ImageAnalysisOut):
+                raise LLMError(f"图片分析结构化输出类型异常: {type(result)}")
+            return result.model_dump()
+        except Exception:
+            # 视觉模型不支持 function calling / json mode（如 GLM-4.5V）→ 降级纯文本 + JSON 解析
+            raw = await self._vision_chat.ainvoke(messages)
+            data = self._parse_json(str(raw.content))
+            return data
+
+    @staticmethod
+    def _parse_json(raw: str) -> dict[str, Any]:
+        """解析 JSON，容忍 markdown 代码块围栏与 GLM box 标记（<|begin_of_box|>...<|end_of_box|>）。"""
+        cleaned = _MARKDOWN_FENCE.sub("", raw).strip()
+        # GLM 系列（如 GLM-4.5V）用 <|begin_of_box|>/<|end_of_box|> 包裹 JSON
+        if "<|begin_of_box|>" in cleaned:
+            cleaned = cleaned.split("<|begin_of_box|>", 1)[1].split("<|end_of_box|>", 1)[0].strip()
+        data = json.loads(cleaned)
+        if not isinstance(data, dict):
+            raise LLMError("结构化输出不是 JSON 对象")
+        return data
 
     # ---------- 翻译 ----------
 

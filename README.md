@@ -177,28 +177,21 @@ uv sync            # 安装 workspace 全部包 + dev 组
 1. 周报报表 API（当前报表输出为文件；可加 API 端点 + 历史周报落库）
 2. 评估集回归工具（data/eval/ 已有种子数据，跑流水线对比标注算 F1）
 3. 真实 SP-API connector（需亚马逊开发者账号，接口已按同构设计）
-4. **图片分析接入流水线**（多模态破损检测，详见下方「图片分析（待接入）」说明）
-5. A2Z 辩护函生成 + 提交（mock 有端点，自动提交器/人工一键提交未接）
-6. 影子模式 / 灰度上线（影子 → 建议 → 半自动 → 全自动）
-7. 漏判审计工具（周抽样 + 漏判率红线 1% 机制）
-8. **工作台对话助手**：客服在工作台直接提问（"这个 case 为什么判买家责任？"、"证据里签收照片在哪？"、"帮我起草回复"），LLM 以工具调用方式查 case/证据/政策并回答（首次引入 tool calling，与现有裁决管线隔离）
-9. **裁决时 LLM 主动追问证据**：裁决循环中 LLM 可请求补充证据（如 `retrieve_evidence` 拉签收照片、`analyze_image` 看破损图），证据到手后再下结论——由当前"全量采集后一次裁决"升级为可迭代裁决（tool calling 机制在裁决管线的应用；需配套调用预算/最大轮数/超时护栏，防 LLM 无限追问）
-10. **买家历史接入证据采集**：当前买家画像仅靠事件顺带携带（mock 12 条消息仅 1 条带 flags，A2Z/邮件全无），无查询端口、不入证据链，G2 防薅羊毛闸门实际覆盖率极低。规划：`EvidencePorts` 加 `get_buyer_history`（按买家标识查历史）→ `collect_evidence` 主动拉取 → 新增 `BUYER_PROFILE` 证据类型落库（审计可回放）→ G2 闸门与风险评分自动生效；交接包加买家画像摘要（a2z 次数/退款率/风险标记）供人工复核。**LLM 裁决输入保持纯净**（不含买家历史，判定只依据本单证据，防历史偏见污染责任归属）
+4. A2Z 辩护函生成 + 提交（mock 有端点，自动提交器/人工一键提交未接）
+5. 影子模式 / 灰度上线（影子 → 建议 → 半自动 → 全自动）
+6. 漏判审计工具（周抽样 + 漏判率红线 1% 机制）
+7. **工作台对话助手**：客服在工作台直接提问（"这个 case 为什么判买家责任？"、"证据里签收照片在哪？"、"帮我起草回复"），LLM 以工具调用方式查 case/证据/政策并回答（首次引入 tool calling，与现有裁决管线隔离）
+8. **裁决时 LLM 主动追问证据**：裁决循环中 LLM 可请求补充证据（如 `retrieve_evidence` 拉签收照片、`analyze_image` 看破损图），证据到手后再下结论——由当前"全量采集后一次裁决"升级为可迭代裁决（tool calling 机制在裁决管线的应用；需配套调用预算/最大轮数/超时护栏，防 LLM 无限追问）
+9. **买家历史接入证据采集**：当前买家画像仅靠事件顺带携带（mock 12 条消息仅 1 条带 flags，A2Z/邮件全无），无查询端口、不入证据链，G2 防薅羊毛闸门实际覆盖率极低。规划：`EvidencePorts` 加 `get_buyer_history`（按买家标识查历史）→ `collect_evidence` 主动拉取 → 新增 `BUYER_PROFILE` 证据类型落库（审计可回放）→ G2 闸门与风险评分自动生效；交接包加买家画像摘要（a2z 次数/退款率/风险标记）供人工复核。**LLM 裁决输入保持纯净**（不含买家历史，判定只依据本单证据，防历史偏见污染责任归属）
 
-### 图片分析（待接入）
+### 图片分析（✅ 已接入流水线）
 
-**现状**：多模态破损检测的上层能力已就绪，但流水线从未调用——
-- ✅ `LLMPorts.analyze_image` 协议、`LLMClient` / `LangChainLLMClient` 两个客户端实现（视觉模型独立配置 `ASDA_LLM_VISION_MODEL`）
-- ✅ `ImageAnalysis` 证据模型、证据评分逻辑、`IMAGE_ANALYSIS` 证据枚举
-- ❌ `collect_evidence` 不下载附件、不调 `analyze_image`——`bundle.images` 恒为空，证据链无图片分析
-- ⚠️ 当前 R5（破损）规则只依赖 `has_image`（附件里有没有图）布尔 + 买家描述，图片内容未参与判定
-
-**接入方案**（约 3 处改动）：
-1. `EvidencePorts` 加 `get_attachment(uri) -> bytes | None`：connector 实现下载（mock 从本地 fixtures 图片读，生产从 S3）
-2. `collect_evidence`：有 image 附件 → 下载 → `analyze_image` → 填 `bundle.images` + `IMAGE_ANALYSIS` 证据 + `llm_call` trace（图片分析计为辅助调用，UI 自动展示）
-3. fixtures 准备真实图片文件（mock attachments 的 uri 指向本地图片）
-
-**预期收益**：破损判定从"买家说破损 + 有图"升级为"规则 R5 + 模型图片分析（破损类型/严重度/置信度）"双重证据，判定依据更扎实。
+- ✅ `EvidencePorts.get_attachment(uri)`：mock 从 `data/fixtures/images/` 读（s3://mock-bucket 前缀 + 防路径穿越），生产实现从对象存储读
+- ✅ `collect_evidence`：image 附件 → 下载 → 多模态分析 → `bundle.images` + `IMAGE_ANALYSIS` 证据 + `llm_call` trace（图片分析计为辅助调用，UI 证据链自动展示）
+- ✅ 失败降级：附件下载失败 / 视觉模型异常 → trace 记 `download_failed`/`failed` + 详情，不阻塞流水线（判定仍基于买家描述 + has_image）
+- ✅ 兼容性：`guess_image_mime` 按魔数推断（png/jpg/webp/gif/bmp，data URI 不再写死 jpeg）；视觉模型不支持 structured output 时自动降级纯文本 + JSON 解析（含 GLM `<|begin_of_box|>` 包裹剥离）
+- ✅ fixtures：4 张真实商品照片（LoremFlickr，按关键词匹配：破损手机壳/耳机/键盘/台灯），替换了纯色占位图
+- ⚠️ R5（破损）规则仍以 `has_image` + 买家描述为主判定，图片分析作为**双重证据**进入证据链与人工复核（LLM 裁决路径的 image_analyses 输入已就绪）；后续可将图片分析置信度纳入 R5 判定权重（如高置信度破损图 → 卖家责任加强）
 
 ---
 

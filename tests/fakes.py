@@ -36,6 +36,12 @@ class FakePorts:
     async def get_tracking_by_order(self, order_number: str) -> dict[str, Any] | None:
         return self.shipments.get(order_number)
 
+    async def get_attachment(self, uri: str) -> bytes | None:
+        """附件替身：固定字节（PNG 魔数），uri 含 missing 时返回 None（测降级）。"""
+        if "missing" in uri:
+            return None
+        return b"\x89PNG\r\n\x1a\n" + b"fake-image-bytes"
+
     async def refund(self, order_id: str, amount: float) -> dict[str, Any]:
         if self._fail_refund_left > 0:
             self._fail_refund_left -= 1

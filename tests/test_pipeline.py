@@ -491,3 +491,63 @@ def test_r7_returned_no_buyer_fault_awaiting_human_refund():
     assert state["verdict"].policy_citations[0].policy_id == "amz-us-undeliverable-6.1"
     assert state["case"].status == CaseStatus.AWAITING_HUMAN
     assert ports.calls == []  # 未自动退款（人工确认）
+
+
+# ---------- 图片分析接入流水线（get_attachment → analyze_image → IMAGE_ANALYSIS 证据） ----------
+
+def test_image_analysis_recorded_in_evidence():
+    """破损 + 图片附件 → 下载 → 多模态分析 → bundle.images + IMAGE_ANALYSIS 证据 + trace。"""
+    ports = FakePorts()
+    state = run(
+        make_event(text=CRACKED_MSG, order_hint="113-1234567-8901234",
+                   attachments=[{"type": "image", "uri": "s3://mock/cracked_case_01.png", "sha256": "h1"}]),
+        ports,
+    )
+    # 图片分析结果进证据链与 bundle（判定仍走 R5 补发）
+    analyses = [e for e in state["case"].evidence if e.evidence_type == EvidenceType.IMAGE_ANALYSIS]
+    assert len(analyses) == 1
+    assert analyses[0].payload["image_ref"].endswith("cracked_case_01.png")
+    assert analyses[0].payload["confidence"] == 0.3  # FakeLLM stub
+    assert len(state["bundle"].images) == 1
+    # LLM 调用轨迹：analyze_image（辅助调用，与裁决并列可审计）
+    tools = [e.payload["tool"] for e in state["case"].evidence if e.evidence_type == EvidenceType.LLM_CALL]
+    assert "analyze_image" in tools
+    assert state["verdict"].source == "rule"
+    assert state["case"].status == CaseStatus.CLOSED
+
+
+def test_image_download_failed_degrades_gracefully():
+    """附件下载失败 → 不阻塞流水线（trace 记 download_failed），判定仍可基于买家描述 + has_image。"""
+    ports = FakePorts()
+    state = run(
+        make_event(text=CRACKED_MSG, order_hint="113-1234567-8901234",
+                   attachments=[{"type": "image", "uri": "s3://mock/missing_image.png", "sha256": "h1"}]),
+        ports,
+    )
+    assert len(state["bundle"].images) == 0  # 无图片分析结果
+    calls = [e.payload for e in state["case"].evidence if e.evidence_type == EvidenceType.LLM_CALL]
+    assert any(c["tool"] == "analyze_image" and c.get("error") == "download_failed" for c in calls)
+    # 降级后仍按 R5（买家描述破损）自动补发 close
+    assert state["verdict"].source == "rule"
+    assert state["verdict"].liability.value == "seller"
+    assert state["case"].status == CaseStatus.CLOSED
+
+
+def test_image_analysis_failure_degrades_gracefully():
+    """多模态分析抛异常 → 不阻塞流水线（trace 记 failed），判定与执行正常。"""
+
+    class BrokenVisionLLM(FakeLLM):
+        async def analyze_image(self, image_bytes: bytes) -> dict:
+            raise RuntimeError("vision model down")
+
+    ports = FakePorts()
+    state = run(
+        make_event(text=CRACKED_MSG, order_hint="113-1234567-8901234",
+                   attachments=[{"type": "image", "uri": "s3://mock/cracked_case_01.png", "sha256": "h1"}]),
+        ports,
+        llm=BrokenVisionLLM(),
+    )
+    assert state["bundle"].images == []
+    calls = [e.payload for e in state["case"].evidence if e.evidence_type == EvidenceType.LLM_CALL]
+    assert any(c["tool"] == "analyze_image" and c.get("error") == "failed" for c in calls)
+    assert state["case"].status == CaseStatus.CLOSED  # 降级后流水线不中断

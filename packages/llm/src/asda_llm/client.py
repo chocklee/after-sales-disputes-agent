@@ -38,6 +38,26 @@ from openai import AsyncOpenAI
 from asda_llm.errors import LLMError, LLMOutputError
 from asda_llm.prompts import PromptStore
 
+
+def guess_image_mime(data: bytes) -> str:
+    """按文件魔数推断图片 MIME（真实附件可能是 jpg/png/webp 任意格式）。
+
+    无法识别时默认 image/jpeg（OpenAI 兼容端点会按内容兜底解析）。
+    """
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data.startswith(b"GIF87a") or data.startswith(b"GIF89a"):
+        return "image/gif"
+    if data.startswith(b"BM"):
+        return "image/bmp"
+    return "image/jpeg"
+
+
+
 _MARKDOWN_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 
@@ -109,7 +129,7 @@ class LLMClient:
                     "role": "user",
                     "content": [
                         {"type": "text", "text": "分析这张商品照片是否存在运输破损。"},
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                        {"type": "image_url", "image_url": {"url": f"data:{guess_image_mime(image_bytes)};base64,{b64}"}},
                     ],
                 },
             ],
@@ -220,8 +240,11 @@ class LLMClient:
 
     @staticmethod
     def _parse_json(raw: str) -> dict[str, Any]:
-        """解析 JSON，容忍 markdown 代码块围栏（部分端点/模型会包裹输出）。"""
+        """解析 JSON，容忍 markdown 代码块围栏与 GLM box 标记（<|begin_of_box|>...<|end_of_box|>）。"""
         cleaned = _MARKDOWN_FENCE.sub("", raw).strip()
+        # GLM 系列（如 GLM-4.5V）用 <|begin_of_box|>/<|end_of_box|> 包裹 JSON
+        if "<|begin_of_box|>" in cleaned:
+            cleaned = cleaned.split("<|begin_of_box|>", 1)[1].split("<|end_of_box|>", 1)[0].strip()
         try:
             data = json.loads(cleaned)
             if not isinstance(data, dict):

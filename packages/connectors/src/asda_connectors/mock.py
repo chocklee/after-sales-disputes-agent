@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
-from asda_core.config import Settings
+from asda_core.config import PROJECT_ROOT, Settings
 
 
 class MockSpApiConnector:
@@ -67,6 +67,23 @@ class MockSpApiConnector:
             return None
         resp.raise_for_status()
         return resp.json()
+
+    async def get_attachment(self, uri: str) -> bytes | None:
+        """下载附件字节：s3://mock-bucket/<path> → data/fixtures/<path>（真实环境从对象存储读）。
+
+        查无（文件缺失/非 fixtures 前缀）返回 None —— 图片分析降级，不阻塞流水线。
+        """
+        if not uri.startswith("s3://mock-bucket/"):
+            return None
+        rel = uri.removeprefix("s3://mock-bucket/")
+        fixtures_root = (PROJECT_ROOT / "data" / "fixtures").resolve()
+        path = (fixtures_root / rel).resolve()
+        if not path.is_relative_to(fixtures_root):  # 防路径穿越
+            return None
+        try:
+            return path.read_bytes()
+        except OSError:
+            return None
 
     # ---------- 执行（出站动作） ----------
 
