@@ -6,12 +6,15 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID, uuid4
 
 from asda_core.enums import CaseStatus, Channel, EvidenceType, IssueType, Liability, RiskBand
 from asda_core.models import Case, EvidenceItem, Verdict
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from asda_repo.orm import AuditLogORM, CaseORM, EvidenceORM, HumanReviewORM
@@ -85,6 +88,24 @@ def row_to_case(row: CaseORM, evidence: list[EvidenceORM] | None = None) -> Case
 class CaseRepository:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._sf = session_factory
+        self._locks: dict[UUID, asyncio.Lock] = {}
+
+    @asynccontextmanager
+    async def lock_case(self, case_id: UUID) -> AsyncIterator[None]:
+        """串行化同一 case_id 的并发复核/写操作（进程内锁 + PostgreSQL advisory lock）。"""
+        local_lock = self._locks.setdefault(case_id, asyncio.Lock())
+        async with local_lock:
+            async with self._sf() as session:
+                conn = await session.connection()
+                is_pg = conn.dialect.name == "postgresql"
+                lock_key = f"asda_case_review:{case_id}"
+                if is_pg:
+                    await conn.execute(text("SELECT pg_advisory_lock(hashtext(:k))"), {"k": lock_key})
+                try:
+                    yield
+                finally:
+                    if is_pg:
+                        await conn.execute(text("SELECT pg_advisory_unlock(hashtext(:k))"), {"k": lock_key})
 
     async def get_by_key(self, store_id: str, channel: str, channel_ref: str) -> Case | None:
         """幂等去重键查询。"""
@@ -184,10 +205,14 @@ class CaseRepository:
         from datetime import UTC
         from datetime import datetime as dt
 
-        case.transition(CaseStatus.CLOSED)
         async with self._sf() as session:
             async with session.begin():
-                row = (await session.execute(select(CaseORM).where(CaseORM.id == case.id))).scalar_one()
+                row = (
+                    await session.execute(select(CaseORM).where(CaseORM.id == case.id).with_for_update())
+                ).scalar_one()
+                if row.status not in (CaseStatus.AWAITING_HUMAN.value, CaseStatus.ESCALATED.value):
+                    raise ValueError(f"Case 状态 {row.status} 不可复核（仅 awaiting_human/escalated）")
+                case.transition(CaseStatus.CLOSED)
                 for key, value in case_to_row(case).items():
                     setattr(row, key, value)
                 session.add(

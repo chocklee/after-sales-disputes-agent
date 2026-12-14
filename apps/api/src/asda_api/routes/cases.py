@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from typing import Any, Literal
 from uuid import UUID
 
+from asda_core.config import get_settings
 from asda_core.enums import CaseStatus
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -17,9 +19,14 @@ class ReviewRequest(BaseModel):
 
     decision: Literal["confirmed", "modified", "rejected"]
     action: Literal["refund", "replacement", "reject", "investigate"] | None = None
-    amount: float | None = Field(default=None, description="modified/confirmed+refund 时覆盖退款金额")
+    amount: float | None = Field(default=None, gt=0, description="modified/confirmed+refund 时覆盖退款金额")
     note: str | None = None
     reviewer: str = "human"
+
+
+@asynccontextmanager
+async def _noop_lock():
+    yield
 
 
 @router.get("")
@@ -33,12 +40,18 @@ async def list_cases(
 ) -> dict[str, Any]:
     """case 列表（人工工作台首页）。可按 status/risk_band/channel/platform 筛选。"""
     repo = request.app.state.repo
+    status_enum: CaseStatus | None = None
+    if status:
+        try:
+            status_enum = CaseStatus(status)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=f"无效的 status: {status}") from e
     cases = await repo.list(
-        status=CaseStatus(status) if status else None,
+        status=status_enum,
         risk_band=risk_band,
         channel=channel,
         platform=platform,
-        limit=min(limit, 200),
+        limit=max(1, min(limit, 200)),
     )
     return {"cases": [c.model_dump(mode="json") for c in cases]}
 
@@ -74,52 +87,64 @@ async def review_case(case_id: UUID, req: ReviewRequest, request: Request) -> di
     """
     repo = request.app.state.repo
     executor = request.app.state.executor
+    lock_ctx = repo.lock_case(case_id) if hasattr(repo, "lock_case") else _noop_lock()
 
-    case = await repo.get(case_id)
-    if case is None:
-        raise HTTPException(status_code=404, detail="Case not found")
-    if case.status not in (CaseStatus.AWAITING_HUMAN, CaseStatus.ESCALATED):
-        raise HTTPException(status_code=409, detail=f"Case 状态 {case.status.value} 不可复核（仅 awaiting_human/escalated）")
+    async with lock_ctx:
+        case = await repo.get(case_id)
+        if case is None:
+            raise HTTPException(status_code=404, detail="Case not found")
+        if case.status not in (CaseStatus.AWAITING_HUMAN, CaseStatus.ESCALATED):
+            raise HTTPException(status_code=409, detail=f"Case 状态 {case.status.value} 不可复核（仅 awaiting_human/escalated）")
 
-    # 动作确定：显式 action > 交接包建议 > verdict 建议
-    action = req.action
-    if req.decision != "rejected" and action is None:
-        action = case.handoff.get("suggested_action") or (case.verdict.suggested_action if case.verdict else None)
+        # 动作确定：显式 action > 交接包建议 > verdict 建议
+        action = req.action
+        if req.decision != "rejected" and action is None:
+            action = case.handoff.get("suggested_action") or (case.verdict.suggested_action if case.verdict else None)
 
-    executed: dict[str, Any] | None = None
-    if req.decision in ("confirmed", "modified"):
-        if action is None:
-            raise HTTPException(status_code=422, detail="confirmed/modified 需要 action（或 case 有建议动作）")
-        # 统一执行器：幂等键 + actions 落库 + 重试（actor=human）
-        params = {"order_number": case.order_number or ""}
-        if action == "refund":
-            params["amount"] = req.amount or case.handoff.get("suggested_amount")
-            if not params["amount"]:
-                raise HTTPException(status_code=422, detail="refund 需要 amount 或 handoff.suggested_amount")
-        elif action == "replacement":
-            params["sku"] = case.handoff.get("suggested_sku")
-            if not params["sku"]:
-                raise HTTPException(status_code=422, detail="replacement 需要 handoff.suggested_sku")
-        result = await executor.execute(case, action, params=params, actor=req.reviewer)
-        if result.status == "failed":
-            raise HTTPException(status_code=502, detail=f"动作执行失败: {result.error}")
-        executed = {
-            "action": action,
-            "status": result.status,
-            "action_id": str(result.action_id),
-            "payload": result.payload,
-        }
+        executed: dict[str, Any] | None = None
+        if req.decision in ("confirmed", "modified"):
+            if action is None:
+                raise HTTPException(status_code=422, detail="confirmed/modified 需要 action（或 case 有建议动作）")
+            # 统一执行器：幂等键 + actions 落库 + 重试（actor=human）
+            params: dict[str, Any] = {"order_number": case.order_number or ""}
+            if action == "refund":
+                amount = req.amount if req.amount is not None else case.handoff.get("suggested_amount")
+                if amount is None or float(amount) <= 0:
+                    raise HTTPException(status_code=422, detail="refund 需要正数 amount 或 handoff.suggested_amount")
+                max_refund = get_settings().max_refund_per_case
+                if float(amount) > max_refund:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"退款金额 {amount} 超过单笔上限 {max_refund}",
+                    )
+                params["amount"] = float(amount)
+            elif action == "replacement":
+                params["sku"] = case.handoff.get("suggested_sku")
+                if not params["sku"]:
+                    raise HTTPException(status_code=422, detail="replacement 需要 handoff.suggested_sku")
+            result = await executor.execute(case, action, params=params, actor=req.reviewer)
+            if result.status == "failed":
+                raise HTTPException(status_code=502, detail=f"动作执行失败: {result.error}")
+            executed = {
+                "action": action,
+                "status": result.status,
+                "action_id": str(result.action_id),
+                "payload": result.payload,
+            }
 
-    modified_payload = None
-    if req.decision == "modified":
-        modified_payload = {"action": action, "amount": req.amount, "note": req.note}
+        modified_payload = None
+        if req.decision == "modified":
+            modified_payload = {"action": action, "amount": req.amount, "note": req.note}
 
-    updated = await repo.record_review_and_close(
-        case,
-        decision=req.decision,
-        modified_payload=modified_payload,
-        reviewer=req.reviewer,
-        note=req.note,
-    )
-    return {"case": updated.model_dump(mode="json"), "executed": executed}
+        try:
+            updated = await repo.record_review_and_close(
+                case,
+                decision=req.decision,
+                modified_payload=modified_payload,
+                reviewer=req.reviewer,
+                note=req.note,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+        return {"case": updated.model_dump(mode="json"), "executed": executed}
 

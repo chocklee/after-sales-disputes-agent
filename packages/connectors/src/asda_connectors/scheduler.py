@@ -127,6 +127,7 @@ class PollingScheduler:
             return
         t0 = time.perf_counter()
         ok = 0
+        failed = 0
         for ev in events:
             event_id = ev.get("event_id") or ev.get("channel_ref") or ""
             if ch.name == "claims":
@@ -137,11 +138,15 @@ class PollingScheduler:
                 if ch.ack_fn is not None and event_id:
                     await ch.ack_fn(event_id)
             except Exception:  # noqa: BLE001 — 单事件失败不 ack，下轮重试
+                failed += 1
                 logger.exception(f"scheduler.event_failed {kv(channel=ch.name, event_id=event_id)}")
-        # 游标持久化：connector 内部游标优先（IMAP），否则用 poll 返回的最新 received_at
+        # 游标持久化：仅整批全部成功时推进游标，避免单条失败后游标跳过导致静默丢单
         new_cursor = ch.cursor_getter() if ch.cursor_getter else None
         if ch.cursor_key and new_cursor:
-            await self.cursor_store.set(ch.cursor_key, new_cursor)
+            if failed == 0:
+                await self.cursor_store.set(ch.cursor_key, new_cursor)
+            else:
+                logger.warning(f"scheduler.cursor_held {kv(channel=ch.name, failed=failed, ok=ok)}")
         logger.info(f"scheduler.polled {kv(channel=ch.name, events=len(events), ok=ok, ms=round((time.perf_counter() - t0) * 1000))}")
 
     def _log_claim_deadline(self, ev: dict[str, Any]) -> None:

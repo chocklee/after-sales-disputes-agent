@@ -250,6 +250,7 @@ class Pipeline:
                 has_external_tracking=tracking.get("carrier", "").upper() != "AMZN",
                 stalled_threshold_days=self.settings.logistics_stalled_days,
                 no_pickup_threshold_hours=self.settings.logistics_no_pickup_hours,
+                damage_report_grace_days=self.settings.damage_report_grace_days,
             )
 
         # 图片分析：image 附件 → 下载 → 多模态破损检测（失败降级不阻塞；带 trace 审计）
@@ -264,8 +265,18 @@ class Pipeline:
                     self._trace_llm(case, "analyze_image", {"uri": att["uri"], "error": "download_failed"}, 0, ok=False)
                     continue
                 raw = await self.llm.analyze_image(img_bytes)
-                analysis = ImageAnalysis(image_ref=att["uri"], **{k: raw.get(k) for k in (
-                    "has_damage", "damage_type", "damage_severity", "package_damage_visible", "confidence", "summary_en")})
+                img_payload: dict[str, Any] = {"image_ref": att["uri"]}
+                for k in (
+                    "has_damage",
+                    "damage_type",
+                    "damage_severity",
+                    "package_damage_visible",
+                    "confidence",
+                    "summary_en",
+                ):
+                    if k in raw and raw[k] is not None:
+                        img_payload[k] = raw[k]
+                analysis = ImageAnalysis.model_validate(img_payload)
                 self._trace_llm(case, "analyze_image",
                                 {"uri": att["uri"], "has_damage": analysis.has_damage,
                                  "damage_type": analysis.damage_type, "confidence": analysis.confidence},
@@ -508,6 +519,10 @@ class Pipeline:
         skus = [i.get("sku", "") for i in order.get("items", [])]
         sku_in_manual_review = any(s in self.settings.manual_review_sku_list for s in skus)
 
+        daily_refund_total = 0.0
+        if hasattr(self.executor.repo, "sum_daily_refunds"):
+            daily_refund_total = await self.executor.repo.sum_daily_refunds()
+
         gates = hard_gates(
             amount=amount,
             auto_refund_limit=self.settings.auto_refund_limit,
@@ -516,6 +531,9 @@ class Pipeline:
             verdict_confidence=verdict.confidence,
             has_policy_citation=bool(verdict.policy_citations),
             sku_in_manual_review=sku_in_manual_review,
+            max_refund_per_case=self.settings.max_refund_per_case,
+            daily_refund_total=daily_refund_total,
+            daily_refund_limit=self.settings.daily_refund_limit,
             g2_a2z_count=self.settings.gate_g2_a2z_count,
             g2_refund_rate=self.settings.gate_g2_refund_rate,
             g3_evidence_min=self.settings.gate_g3_evidence_min,

@@ -56,6 +56,9 @@ class MailpitConnector:
     async def ack(self, event_id: str) -> None:
         """mailpit 消息不删除、不标记（保留审计）；去重由游标 + 流水线幂等负责。"""
 
+    async def close(self) -> None:
+        """无常驻连接，提供统一 close 接口供调度器退出时调用。"""
+
     @property
     def cursor(self) -> str | None:
         return self._last_cursor

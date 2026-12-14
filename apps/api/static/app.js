@@ -23,7 +23,7 @@ const LIABILITY_LABEL = {
   buyer: "买家", seller: "卖家", carrier: "物流", undetermined: "无法判定",
 };
 const GATE_LABEL = {
-  G1: "金额超限", G2: "买家风险", G3: "证据不足", G4: "依据/置信不足", G5: "SKU 清单",
+  G1: "金额超限", G1_DAILY: "日累计退款超限", G2: "买家风险", G3: "证据不足", G4: "依据/置信不足", G5: "SKU 清单",
 };
 const IO_KEY_LABEL = {
   marketplace: "站点", buyer_message_en: "买家消息", order_summary: "订单摘要",
@@ -57,19 +57,19 @@ function renderAdjudicateInput(inp) {
   const os = inp.order_summary || {};
   const ls = inp.logistics_summary || {};
   const items = (os.items || []).map((i) =>
-    `<tr><td>${esc(i.sku || "")}</td><td>${esc(i.title || "")}</td><td>${esc(i.category || "")}</td><td>${i.quantity ?? ""}</td><td>${esc(os.currency || "")} ${i.unit_price ?? ""}</td></tr>`
+    `<tr><td>${esc(i.sku || "")}</td><td>${esc(i.title || "")}</td><td>${esc(i.category || "")}</td><td>${esc(i.quantity ?? "")}</td><td>${esc(os.currency || "")} ${esc(i.unit_price ?? "")}</td></tr>`
   ).join("");
   const chunks = (inp.policy_chunks || []).map((c) =>
-    `<tr><td>${esc(c.policy_id || "")}</td><td class="tbl-text">${esc(c.content || "")}</td><td>${c.score ?? ""}</td></tr>`
+    `<tr><td>${esc(c.policy_id || "")}</td><td class="tbl-text">${esc(c.content || "")}</td><td>${esc(c.score ?? "")}</td></tr>`
   ).join("");
-  const anomalies = (ls.anomalies || []).map((a) => ANOMALY_LABEL[a] || a).join("、") || "无";
+  const anomalies = (ls.anomalies || []).map((a) => esc(ANOMALY_LABEL[a] || a)).join("、") || "无";
   const imgs = (inp.image_analyses || []).map((ia) => esc(ia.summary_en || ia.damage_type || "")).join("; ") || "无";
   const rows = [
     ["站点", esc(inp.marketplace || "—")],
     ["买家消息", `<div class="io-text">${esc(inp.buyer_message_en || "")}</div>`],
-    ["订单摘要", `金额 ${esc(String(os.amount_total ?? "—"))} ${esc(os.currency || "")} · 购买时间 ${fmtTime(os.purchased_at)}`
+    ["订单摘要", `金额 ${esc(String(os.amount_total ?? "—"))} ${esc(os.currency || "")} · 购买时间 ${esc(fmtTime(os.purchased_at))}`
       + (items ? `<table class="io-tbl"><thead><tr><th>SKU</th><th>商品</th><th>类目</th><th>数量</th><th>单价</th></tr></thead><tbody>${items}</tbody></table>` : "")],
-    ["物流摘要", `已签收 ${ls.delivered ? "是" : "否"} · 运输天数 ${ls.time_in_transit_days ?? "—"} · 异常 ${anomalies}`],
+    ["物流摘要", `已签收 ${ls.delivered ? "是" : "否"} · 运输天数 ${esc(ls.time_in_transit_days ?? "—")} · 异常 ${anomalies}`],
     ["图片分析", imgs],
     ["政策条款", chunks
       ? `<table class="io-tbl"><thead><tr><th>政策ID</th><th>原文</th><th>相似度</th></tr></thead><tbody>${chunks}</tbody></table>`
@@ -374,7 +374,7 @@ async function fetchCases() {
 }
 
 function badge(cls, text) {
-  return `<span class="badge ${cls}">${text}</span>`;
+  return `<span class="badge ${esc(cls)}">${esc(text)}</span>`;
 }
 
 function renderList(cases) {
@@ -394,19 +394,19 @@ function renderList(cases) {
   el.innerHTML = cases.map((c) => {
     const verdict = c.verdict || {};
     const verdictLine = c.issue_type
-      ? `<div class="verdict-line">${ISSUE_LABEL[c.issue_type] || c.issue_type} / ${LIABILITY_LABEL[c.liability] || c.liability || "—"} · ${ACTION_LABEL[verdict.suggested_action] || verdict.suggested_action || "—"}${verdict.confidence != null ? ` (${(verdict.confidence * 100).toFixed(0)}%)` : ""}</div>`
+      ? `<div class="verdict-line">${esc(ISSUE_LABEL[c.issue_type] || c.issue_type)} / ${esc(LIABILITY_LABEL[c.liability] || c.liability || "—")} · ${esc(ACTION_LABEL[verdict.suggested_action] || verdict.suggested_action || "—")}${verdict.confidence != null ? ` (${esc((verdict.confidence * 100).toFixed(0))}%)` : ""}</div>`
       : "";
-    return `<div class="case-item ${c.id === currentCaseId ? "active" : ""}" data-id="${c.id}">
+    return `<div class="case-item ${c.id === currentCaseId ? "active" : ""}" data-id="${esc(c.id)}">
       <div class="row1">
-        <span class="case-no">${c.case_no}</span>
+        <span class="case-no">${esc(c.case_no)}</span>
         ${badge(c.status, STATUS_LABEL[c.status] || c.status)}
-        ${c.risk_band ? badge(c.risk_band, { green: "绿", yellow: "黄", red: "红" }[c.risk_band]) : ""}
+        ${c.risk_band ? badge(c.risk_band, { green: "绿", yellow: "黄", red: "红" }[c.risk_band] || c.risk_band) : ""}
       </div>
       <div class="row2">
-        <span class="order">${c.order_number || "无订单号"}</span>
-        <span>${CHANNEL_LABEL[c.channel] || c.channel}</span>
-        ${c.platform ? `<span class="badge blue">${PLATFORM_LABEL[c.platform] || c.platform}</span>` : ""}
-        <span>${(c.created_at || "").slice(0, 10)}</span>
+        <span class="order">${esc(c.order_number || "无订单号")}</span>
+        <span>${esc(CHANNEL_LABEL[c.channel] || c.channel)}</span>
+        ${c.platform ? `<span class="badge blue">${esc(PLATFORM_LABEL[c.platform] || c.platform)}</span>` : ""}
+        <span>${esc((c.created_at || "").slice(0, 10))}</span>
       </div>
       ${verdictLine}
     </div>`;
@@ -421,7 +421,7 @@ function renderList(cases) {
 
 async function selectCase(id) {
   currentCaseId = id;
-  const resp = await fetch(`/api/v1/cases/${id}`);
+  const resp = await fetch(`/api/v1/cases/${encodeURIComponent(id)}`);
   if (!resp.ok) { toast(`加载详情失败 ${resp.status}`, true); return; }
   currentCase = await resp.json();
   renderDetail(currentCase);
@@ -467,8 +467,8 @@ function renderDetail(c) {
     <div class="detail-head">
       <h1>${esc(c.case_no)}</h1>
       ${badge(c.status, STATUS_LABEL[c.status] || c.status)}
-      ${c.risk_band ? badge(c.risk_band, { green: "绿", yellow: "黄", red: "红" }[c.risk_band]) : ""}
-      <span class="case-no-sub">${CHANNEL_LABEL[c.channel] || c.channel} · ${esc(c.channel_ref)}</span>
+      ${c.risk_band ? badge(c.risk_band, { green: "绿", yellow: "黄", red: "红" }[c.risk_band] || c.risk_band) : ""}
+      <span class="case-no-sub">${esc(CHANNEL_LABEL[c.channel] || c.channel)} · ${esc(c.channel_ref)}</span>
     </div>
 
     <div class="grid">
@@ -476,7 +476,7 @@ function renderDetail(c) {
       <div class="kv"><div class="k">平台</div><div class="v">${c.platform ? esc(PLATFORM_LABEL[c.platform] || c.platform) : "—"}</div></div>
       <div class="kv"><div class="k">问题类型</div><div class="v">${esc(ISSUE_LABEL[c.issue_type] || c.issue_type || "—")}</div></div>
       <div class="kv"><div class="k">责任归属</div><div class="v">${esc(LIABILITY_LABEL[c.liability] || c.liability || "—")}</div></div>
-      <div class="kv"><div class="k">风险评分</div><div class="v">${c.risk_score != null ? c.risk_score : "—"}</div></div>
+      <div class="kv"><div class="k">风险评分</div><div class="v">${c.risk_score != null ? esc(c.risk_score) : "—"}</div></div>
       <div class="kv"><div class="k">创建时间</div><div class="v">${esc(c.created_at || "—")}</div></div>
       <div class="kv"><div class="k">关闭时间</div><div class="v">${esc(c.closed_at || "—")}</div></div>
     </div>
@@ -498,7 +498,7 @@ function renderDetail(c) {
         })()}
       </div></div>
       <div class="kv-row"><div class="k">建议动作</div><div class="v">${esc(ACTION_LABEL[v.suggested_action] || v.suggested_action || "—")}</div></div>
-      <div class="kv-row"><div class="k">置信度</div><div class="v">${v.confidence != null ? v.confidence : "—"}</div></div>
+      <div class="kv-row"><div class="k">置信度</div><div class="v">${v.confidence != null ? esc(v.confidence) : "—"}</div></div>
       <div class="kv-row"><div class="k">政策引用</div>
         <div class="v">${(v.policy_citations || []).map((p) =>
           `<div class="cit"><div><span class="ev-title">${esc(p.policy_id)}</span>
@@ -525,7 +525,7 @@ function renderDetail(c) {
         </div>
       </div>
       <div class="kv-row"><div class="k">建议动作</div><div class="v">${esc(ACTION_LABEL[h.suggested_action] || h.suggested_action || "—")}</div></div>
-      <div class="kv-row"><div class="k">建议金额</div><div class="v">${h.suggested_amount != null ? h.suggested_amount : "—"}</div></div>
+      <div class="kv-row"><div class="k">建议金额</div><div class="v">${h.suggested_amount != null ? esc(h.suggested_amount) : "—"}</div></div>
       <div class="kv-row"><div class="k">补发 SKU</div><div class="v">${esc(h.suggested_sku || "—")}</div></div>
       <div class="kv-row"><div class="k">风险标记</div>
         <div class="v"><div class="handoff-flags">${(h.risk_flags || []).map((f) => badge("red", `${f} · ${GATE_LABEL[f] || ""}`)).join("") || "—"}</div></div>
@@ -567,7 +567,7 @@ async function submitReview(decision) {
   if (amount) payload.amount = parseFloat(amount);
   if (note) payload.note = note;
 
-  const resp = await fetch(`/api/v1/cases/${currentCaseId}/review`, {
+  const resp = await fetch(`/api/v1/cases/${encodeURIComponent(currentCaseId)}/review`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

@@ -204,7 +204,10 @@ async def main() -> int:
         await scheduler.run(once=args.once or settings.scheduler_once)
     finally:
         if email_connector is not None:
-            await email_connector.close()
+            try:
+                await email_connector.close()
+            except Exception:  # noqa: BLE001
+                logger.exception("scheduler.email_close_failed")
         await engine.dispose()
     logger.info(f"scheduler.exit {kv(once=args.once or settings.scheduler_once)}")
     return 0

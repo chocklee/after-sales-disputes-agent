@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from asda_repo.orm import ActionORM
@@ -79,6 +79,21 @@ class ActionRepository:
                 if status in ("success", "failed", "reverted"):
                     row.completed_at = datetime.now(UTC)
             return self._to_dict(row)
+
+    async def sum_daily_refunds(self) -> float:
+        """统计当日（UTC 0 点起）已受理/成功的退款累计金额，供 G1_DAILY 闸门拦截。"""
+        start_of_day = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        async with self._sf() as session:
+            total = (
+                await session.execute(
+                    select(func.coalesce(func.sum(ActionORM.amount), 0.0)).where(
+                        ActionORM.action_type == "refund",
+                        ActionORM.status.in_(("pending", "success")),
+                        ActionORM.created_at >= start_of_day,
+                    )
+                )
+            ).scalar_one()
+            return float(total or 0.0)
 
     # ---------- 内部 ----------
 

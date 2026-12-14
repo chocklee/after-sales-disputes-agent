@@ -66,6 +66,13 @@ class MemoryActionRepository:
                 return dict(row)
         raise KeyError(f"action {action_id} not found")
 
+    async def sum_daily_refunds(self) -> float:
+        return sum(
+            float(row.get("amount") or 0.0)
+            for row in self._by_key.values()
+            if row.get("action_type") == "refund" and row.get("status") in ("pending", "success")
+        )
+
 
 @dataclass
 class ActionResult:

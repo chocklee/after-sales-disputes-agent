@@ -46,15 +46,20 @@ def hard_gates(
     verdict_confidence: float,
     has_policy_citation: bool,
     sku_in_manual_review: bool,
+    max_refund_per_case: float | None = None,
+    daily_refund_total: float = 0.0,
+    daily_refund_limit: float | None = None,
     g2_a2z_count: int = 2,
     g2_refund_rate: float = 0.30,
     g3_evidence_min: float = 0.4,
     g4_confidence_min: float = 0.6,
 ) -> list[str]:
-    """返回命中的闸门列表（G1..G5）；空列表 = 无闸门命中。阈值可配置（ASDA_GATE_*）。"""
+    """返回命中的闸门列表（G1..G5 + G1_DAILY）；空列表 = 无闸门命中。阈值可配置（ASDA_GATE_*）。"""
     gates: list[str] = []
-    if amount > auto_refund_limit:
+    if amount > auto_refund_limit or (max_refund_per_case is not None and amount > max_refund_per_case):
         gates.append("G1")
+    if daily_refund_limit is not None and amount > 0 and (daily_refund_total + amount) > daily_refund_limit:
+        gates.append("G1_DAILY")
     if buyer is not None and (buyer.a2z_count_90d >= g2_a2z_count or buyer.refund_rate_90d > g2_refund_rate):
         gates.append("G2")
     if evidence_score < g3_evidence_min:

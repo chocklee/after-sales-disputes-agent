@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 STALLED_THRESHOLD_DAYS = 7
 NO_PICKUP_THRESHOLD_HOURS = 48
+DAMAGE_REPORT_GRACE_DAYS = 3
 
 
 class TrackingEvent(BaseModel):
@@ -61,6 +62,7 @@ def analyze_shipment(
     has_external_tracking: bool = True,
     stalled_threshold_days: int = STALLED_THRESHOLD_DAYS,
     no_pickup_threshold_hours: int = NO_PICKUP_THRESHOLD_HOURS,
+    damage_report_grace_days: int = DAMAGE_REPORT_GRACE_DAYS,
 ) -> LogisticsAnalysis:
     """从轨迹事件序列识别物流异常。
 
@@ -112,7 +114,7 @@ def analyze_shipment(
     if delivered and claimed_lost_after_delivery:
         anomalies.append(LogisticsAnomaly(type="delivered_but_claimed_lost", last_event_at=delivered_at))
 
-    if damage_report_delay_days is not None and damage_report_delay_days > 0:
+    if damage_report_delay_days is not None and damage_report_delay_days > damage_report_grace_days:
         anomalies.append(
             LogisticsAnomaly(
                 type="late_damage_report", last_event_at=delivered_at, days_after_delivery=damage_report_delay_days
