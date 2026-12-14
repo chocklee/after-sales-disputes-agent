@@ -1,0 +1,13 @@
+.git
+.venv
+__pycache__
+*.pyc
+*.pyo
+.env
+.env.*
+.pytest_cache
+tests
+data/reports
+.idea
+.kun-canvas
+.DS_Store

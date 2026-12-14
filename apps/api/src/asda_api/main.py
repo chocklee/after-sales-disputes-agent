@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -14,8 +16,9 @@ from asda_core.config import get_settings
 from asda_pipeline.templates import TemplateStore
 from asda_repo import CaseRepository, create_engine, create_session_factory
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 
 def create_app(
@@ -64,6 +67,24 @@ def create_app(
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/readyz")
+    async def readyz() -> JSONResponse:
+        """就绪探针：校验数据库连接池可用性。"""
+
+        async def _ping_db() -> None:
+            async with session_factory() as session:
+                await session.execute(text("SELECT 1"))
+
+        try:
+            await asyncio.wait_for(_ping_db(), timeout=2.0)
+            return JSONResponse(status_code=200, content={"status": "ready", "checks": {"database": "ok"}})
+        except Exception as e:
+            logging.getLogger(__name__).warning("readyz db check failed: %s", e)
+            return JSONResponse(
+                status_code=503,
+                content={"status": "not_ready", "checks": {"database": "unavailable"}},
+            )
 
     return app
 
