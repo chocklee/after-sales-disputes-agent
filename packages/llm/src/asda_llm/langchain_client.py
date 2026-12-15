@@ -20,6 +20,14 @@ import re
 from pathlib import Path
 from typing import Any
 
+from asda_core import (
+    DailyTokenBudget,
+    build_trace_callbacks,
+    get_logger,
+    guard_prompt,
+    metrics,
+    request_id_var,
+)
 from asda_core.config import Settings
 from asda_core.models import Verdict
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -90,6 +98,10 @@ class LangChainLLMClient:
         if not settings.llm_api_key:
             raise LLMError("ASDA_LLM_API_KEY 未配置：LLM 需要真实 API key（可在 .env 设置）")
         self._pii_redaction = settings.llm_pii_redaction
+        self._prompt_guard_mode = settings.prompt_guard_mode
+        self._langfuse_enabled = settings.langfuse_enabled
+        self._otel_enabled = settings.otel_enabled
+        self._token_budget = DailyTokenBudget(settings.daily_token_budget)
         self._chat = ChatOpenAI(
             model=settings.llm_model,
             api_key=SecretStr(settings.llm_api_key),
@@ -98,6 +110,18 @@ class LangChainLLMClient:
             timeout=settings.llm_timeout_s,
             max_retries=settings.llm_max_retries,
         )
+        self._fallback_chat: ChatOpenAI | None = None
+        if settings.llm_fallback_model:
+            fb_key = settings.llm_fallback_api_key or settings.llm_api_key
+            fb_url = settings.llm_fallback_base_url or settings.llm_base_url
+            self._fallback_chat = ChatOpenAI(
+                model=settings.llm_fallback_model,
+                api_key=SecretStr(fb_key),
+                base_url=fb_url or None,
+                temperature=0,
+                timeout=settings.llm_timeout_s,
+                max_retries=settings.llm_max_retries,
+            )
         self._vision_chat = ChatOpenAI(
             model=settings.llm_vision_model or settings.llm_model,
             api_key=SecretStr(settings.llm_api_key),
@@ -109,7 +133,35 @@ class LangChainLLMClient:
         self._prompts = prompts or PromptStore(Path(settings.prompts_dir))
 
     def _safe_text(self, text: str) -> str:
-        return redact_pii(text) if getattr(self, "_pii_redaction", True) else text
+        guarded = guard_prompt(text, getattr(self, "_prompt_guard_mode", "off"))
+        return redact_pii(guarded) if getattr(self, "_pii_redaction", True) else guarded
+
+    async def _ainvoke_chat(self, messages: list[Any], *, structured_schema: Any = None) -> Any:
+        budget = getattr(self, "_token_budget", None)
+        if budget is not None and budget.daily_limit > 0:
+            est = sum(max(1, len(str(getattr(m, "content", ""))) // 4) for m in messages)
+            budget.consume("default", est)
+
+        callbacks = build_trace_callbacks(
+            langfuse_enabled=bool(getattr(self, "_langfuse_enabled", False)),
+            otel_enabled=bool(getattr(self, "_otel_enabled", False)),
+            trace_id=request_id_var.get() or None,
+        )
+        primary = self._chat.with_structured_output(structured_schema) if structured_schema else self._chat
+        try:
+            if callbacks:
+                return await primary.ainvoke(messages, config={"callbacks": callbacks})
+            return await primary.ainvoke(messages)
+        except Exception as primary_err:
+            fallback_chat = getattr(self, "_fallback_chat", None)
+            if fallback_chat is None:
+                raise
+            metrics.inc_security_event("llm_fallback")
+            get_logger("asda.llm").warning(f"llm.fallback triggered after {type(primary_err).__name__}")
+            fallback = fallback_chat.with_structured_output(structured_schema) if structured_schema else fallback_chat
+            if callbacks:
+                return await fallback.ainvoke(messages, config={"callbacks": callbacks})
+            return await fallback.ainvoke(messages)
 
     # ---------- 裁决（结构化输出绑定 Verdict） ----------
 
@@ -133,12 +185,12 @@ class LangChainLLMClient:
             "政策条款": policy_chunks,
             "自动退款上限": auto_refund_limit,
         }
-        structured = self._chat.with_structured_output(Verdict)
-        result = await structured.ainvoke(
+        result = await self._ainvoke_chat(
             [
                 SystemMessage(content=self._prompts.get("adjudicate")),
                 HumanMessage(content=json.dumps(user, ensure_ascii=False)),
-            ]
+            ],
+            structured_schema=Verdict,
         )
         if not isinstance(result, Verdict):
             raise LLMError(f"裁决结构化输出类型异常: {type(result)}")
@@ -151,8 +203,7 @@ class LangChainLLMClient:
 
     async def extract_policy_query(self, buyer_message_en: str, category: str | None = None) -> dict[str, Any]:
         """从买家消息提炼 RAG 检索词（不直接用原文检索，召回更准）。"""
-        structured = self._chat.with_structured_output(_PolicyQueryOut)
-        result = await structured.ainvoke(
+        result = await self._ainvoke_chat(
             [
                 SystemMessage(content=self._prompts.get("policy_query")),
                 HumanMessage(
@@ -161,7 +212,8 @@ class LangChainLLMClient:
                         ensure_ascii=False,
                     )
                 ),
-            ]
+            ],
+            structured_schema=_PolicyQueryOut,
         )
         if not isinstance(result, _PolicyQueryOut):
             raise LLMError(f"政策 query 提炼结构化输出类型异常: {type(result)}")
@@ -171,12 +223,12 @@ class LangChainLLMClient:
 
     async def normalize_tracking_events(self, raw_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """规则层覆盖不了的物流事件 → LLM 归一化（JSON 强约束）。"""
-        structured = self._chat.with_structured_output(_TrackingFixBatchOut)
-        result = await structured.ainvoke(
+        result = await self._ainvoke_chat(
             [
                 SystemMessage(content=self._prompts.get("tracking_normalize")),
                 HumanMessage(content=json.dumps(raw_events, ensure_ascii=False)),
-            ]
+            ],
+            structured_schema=_TrackingFixBatchOut,
         )
         if not isinstance(result, _TrackingFixBatchOut):
             raise LLMError(f"物流归一化结构化输出类型异常: {type(result)}")
@@ -186,7 +238,7 @@ class LangChainLLMClient:
 
     async def draft_email_reply(self, buyer_message_en: str, context: str = "") -> str:
         """订单无法定位时的邮件自动回复（文本输出，非结构化）。"""
-        result = await self._chat.ainvoke(
+        result = await self._ainvoke_chat(
             [
                 SystemMessage(content=self._prompts.get("email_reply")),
                 HumanMessage(content=f"买家邮件：\n{self._safe_text(buyer_message_en)}\n\n背景：{context}"),
@@ -236,7 +288,7 @@ class LangChainLLMClient:
     async def translate(self, text: str, target_lang: str = "en") -> str:
         if not text or text.strip() == "":
             return text
-        resp = await self._chat.ainvoke(
+        resp = await self._ainvoke_chat(
             [
                 SystemMessage(content=self._prompts.render("translate", target_lang=target_lang)),
                 HumanMessage(content=self._safe_text(text)),
@@ -248,12 +300,12 @@ class LangChainLLMClient:
 
     async def analyze_signals(self, text: str) -> dict[str, Any]:
         """正则未命中时的语义信号抽取（JSON 强约束）。"""
-        structured = self._chat.with_structured_output(_SignalsOut)
-        result = await structured.ainvoke(
+        result = await self._ainvoke_chat(
             [
                 SystemMessage(content=self._prompts.get("signals")),
                 HumanMessage(content=self._safe_text(text)),
-            ]
+            ],
+            structured_schema=_SignalsOut,
         )
         if not isinstance(result, _SignalsOut):
             raise LLMError(f"信号抽取结构化输出类型异常: {type(result)}")
@@ -262,12 +314,12 @@ class LangChainLLMClient:
     # ---------- 实体抽取兜底 ----------
 
     async def extract_order(self, text: str) -> dict[str, Any]:
-        structured = self._chat.with_structured_output(_ExtractionOut)
-        result = await structured.ainvoke(
+        result = await self._ainvoke_chat(
             [
                 SystemMessage(content=self._prompts.get("extract_order")),
                 HumanMessage(content=text),
-            ]
+            ],
+            structured_schema=_ExtractionOut,
         )
         if not isinstance(result, _ExtractionOut):
             raise LLMError(f"抽取结构化输出类型异常: {type(result)}")

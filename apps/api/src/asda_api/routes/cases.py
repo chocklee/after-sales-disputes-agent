@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 from uuid import UUID
 
+from asda_core import audit_log
 from asda_core.config import get_settings
 from asda_core.enums import CaseStatus
 from asda_pipeline import build_a2z_defense_letter
@@ -224,6 +225,13 @@ async def review_case(
             )
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
+        audit_log(
+            action=f"case.review.{req.decision}",
+            actor=actor,
+            resource=f"case:{case.id}",
+            outcome="success",
+            detail={"executed_action": action, "store_id": case.store_id},
+        )
         return {"case": updated.model_dump(mode="json"), "executed": executed}
 
 
@@ -256,7 +264,21 @@ async def submit_case_a2z_defense(
         actor=actor,
     )
     if result.status == "failed":
+        audit_log(
+            action="case.a2z_defense.submit",
+            actor=actor,
+            resource=f"case:{case.id}",
+            outcome="failed",
+            detail={"claim_id": claim_id, "error": result.error},
+        )
         raise HTTPException(status_code=502, detail=f"A-to-z 申诉提交失败: {result.error}")
+    audit_log(
+        action="case.a2z_defense.submit",
+        actor=actor,
+        resource=f"case:{case.id}",
+        outcome="success",
+        detail={"claim_id": claim_id, "action_id": str(result.action_id)},
+    )
     return {
         "case_id": str(case.id),
         "dry_run": False,

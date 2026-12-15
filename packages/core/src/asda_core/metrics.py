@@ -28,6 +28,7 @@ class MetricsRegistry:
         self._pipeline_cases: dict[tuple[str, str, str], int] = defaultdict(int)
         self._risk_gates: dict[str, int] = defaultdict(int)
         self._actions: dict[tuple[str, str], int] = defaultdict(int)
+        self._security_events: dict[str, int] = defaultdict(int)
 
     def reset(self) -> None:
         with self._lock:
@@ -37,6 +38,7 @@ class MetricsRegistry:
             self._pipeline_cases.clear()
             self._risk_gates.clear()
             self._actions.clear()
+            self._security_events.clear()
 
     def inc_http(self, method: str, path: str, status: int, duration_s: float) -> None:
         with self._lock:
@@ -55,6 +57,10 @@ class MetricsRegistry:
     def inc_action(self, action: str, status: str) -> None:
         with self._lock:
             self._actions[(action, status)] += 1
+
+    def inc_security_event(self, kind: str) -> None:
+        with self._lock:
+            self._security_events[kind] += 1
 
     def render_prometheus(self) -> str:
         lines: list[str] = []
@@ -94,6 +100,12 @@ class MetricsRegistry:
             for (action, status), count in sorted(self._actions.items()):
                 lbl = _fmt_labels({"action": action, "status": status})
                 lines.append(f"asda_actions_executed_total{lbl} {count}")
+
+            lines.append("# HELP asda_security_events_total Total security/guardrail/fallback events")
+            lines.append("# TYPE asda_security_events_total counter")
+            for kind, count in sorted(self._security_events.items()):
+                lbl = _fmt_labels({"kind": kind})
+                lines.append(f"asda_security_events_total{lbl} {count}")
 
         return "\n".join(lines) + "\n"
 

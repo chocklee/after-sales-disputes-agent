@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from asda_core import metrics, request_id_var
+from asda_core import RateLimiter, metrics, request_id_var, validate_production_config
 from asda_core.config import Settings, get_settings
 from asda_core.logging import setup_logging
 from asda_pipeline.templates import TemplateStore
@@ -41,14 +41,23 @@ def create_app(
     """
     settings = settings or get_settings()
     setup_logging(settings.log_level, log_format=settings.log_format)
+    config_errors = validate_production_config(settings)
+    if config_errors:
+        raise RuntimeError(f"生产环境安全配置检查失败: {'; '.join(config_errors)}")
+
+    rate_limiter = RateLimiter(settings.rate_limit_rpm)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        app.state.shutting_down = False
         yield
+        app.state.shutting_down = True
         if engine is not None:
             await engine.dispose()
 
     app = FastAPI(title="ASDA 售后纠纷 Agent — 人工工作台 API", version="0.1.0", lifespan=lifespan)
+    app.state.shutting_down = False
+    app.state.rate_limiter = rate_limiter
 
     @app.middleware("http")
     async def _request_context_middleware(request: Request, call_next: Any) -> Any:
@@ -57,6 +66,20 @@ def create_app(
         start = time.perf_counter()
         status_code = 500
         try:
+            if request.url.path not in ("/healthz", "/readyz", "/metrics") and rate_limiter.rpm > 0:
+                client_key = request.headers.get("Authorization") or (
+                    request.client.host if request.client else "unknown"
+                )
+                allowed, retry_after = rate_limiter.check(client_key)
+                if not allowed:
+                    metrics.inc_security_event("rate_limited")
+                    status_code = 429
+                    return JSONResponse(
+                        status_code=429,
+                        content={"detail": "请求过于频繁，请稍后重试"},
+                        headers={"Retry-After": str(retry_after), "X-Request-ID": req_id},
+                    )
+
             response = await call_next(request)
             status_code = response.status_code
             response.headers["X-Request-ID"] = req_id
@@ -69,7 +92,7 @@ def create_app(
         app.add_middleware(
             CORSMiddleware,
             allow_origins=list(settings.cors_origins),
-            allow_credentials=True,
+            allow_credentials="*" not in settings.cors_origins,
             allow_methods=["*"],
             allow_headers=["*"],
         )
@@ -115,7 +138,12 @@ def create_app(
 
     @app.get("/readyz")
     async def readyz() -> JSONResponse:
-        """就绪探针：校验数据库连接池可用性。"""
+        """就绪探针：校验数据库连接池可用性与优雅停机状态。"""
+        if getattr(app.state, "shutting_down", False):
+            return JSONResponse(
+                status_code=503,
+                content={"status": "shutting_down", "checks": {"database": "draining"}},
+            )
 
         async def _ping_db() -> None:
             async with session_factory() as session:

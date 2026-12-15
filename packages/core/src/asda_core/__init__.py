@@ -14,6 +14,20 @@ from asda_core.enums import (
 from asda_core.logging import get_logger, kv, request_id_var, setup_logging
 from asda_core.metrics import metrics
 from asda_core.models import Case, EvidenceItem, PolicyCitation, Verdict
+from asda_core.security import (
+    DailyTokenBudget,
+    JWTError,
+    PromptInjectionError,
+    RateLimiter,
+    TokenBudgetExceededError,
+    audit_log,
+    build_trace_callbacks,
+    detect_prompt_injection,
+    guard_prompt,
+    sign_jwt_hs256,
+    validate_production_config,
+    verify_jwt_hs256,
+)
 from asda_core.state_machine import IllegalTransitionError, can_transition, transition
 
 __all__ = [
@@ -22,20 +36,32 @@ __all__ = [
     "Case",
     "CaseStatus",
     "Channel",
+    "DailyTokenBudget",
     "EvidenceItem",
     "EvidenceType",
     "IllegalTransitionError",
     "IssueType",
+    "JWTError",
     "Liability",
     "PolicyCitation",
+    "PromptInjectionError",
+    "RateLimiter",
     "RiskBand",
+    "TokenBudgetExceededError",
     "Verdict",
+    "audit_log",
+    "build_trace_callbacks",
     "can_transition",
+    "detect_prompt_injection",
     "get_logger",
+    "get_settings",
+    "guard_prompt",
     "kv",
     "metrics",
     "request_id_var",
     "setup_logging",
-    "get_settings",
+    "sign_jwt_hs256",
     "transition",
+    "validate_production_config",
+    "verify_jwt_hs256",
 ]

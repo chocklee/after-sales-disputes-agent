@@ -1,0 +1,44 @@
+groups:
+  - name: asda-alerts
+    rules:
+      - alert: ASDAHighHttpErrorRate
+        expr: |
+          (
+            sum(rate(asda_http_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(asda_http_requests_total[5m])), 1e-6)
+          ) > 0.05
+        for: 3m
+        labels:
+          severity: critical
+          service: after-sales-disputes-agent
+        annotations:
+          summary: "ASDA API 5xx 错误率超过 5%"
+          description: "近 5 分钟 ASDA API 5xx 比例达到 {{ $value | humanizePercentage }}。"
+
+      - alert: ASDAHighRiskGateSpike
+        expr: sum(rate(asda_risk_gate_hits_total{gate=~"G1|G2"}[15m])) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          service: after-sales-disputes-agent
+        annotations:
+          summary: "ASDA 高危风控闸门（G1/G2）触发频率突增"
+
+      - alert: ASDALLMFallbackActivated
+        expr: increase(asda_security_events_total{kind="llm_fallback"}[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          service: after-sales-disputes-agent
+        annotations:
+          summary: "ASDA 主模型触发备用模型 Fallback 降级"
+
+      - alert: ASDAPromptInjectionSpike
+        expr: increase(asda_security_events_total{kind="prompt_injection"}[10m]) >= 3
+        for: 1m
+        labels:
+          severity: warning
+          service: after-sales-disputes-agent
+        annotations:
+          summary: "ASDA 检测到多次潜在 Prompt 注入攻击"

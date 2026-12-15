@@ -32,7 +32,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # --- 日志与可观测 ---
+    # --- 环境与日志可观测 ---
+    app_env: Literal["development", "staging", "production"] = "development"
     log_level: str = "INFO"  # DEBUG | INFO | WARNING | ERROR
     log_format: Literal["text", "json"] = "text"
 
@@ -41,11 +42,18 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "gpt-4o"  # 主模型（裁决/翻译/抽取）
     llm_base_url: str | None = None  # OpenAI 兼容端点：DeepSeek/Qwen/GLM/Kimi/OpenRouter/本地 vLLM 等
+    llm_fallback_model: str = ""  # 主模型超时/故障时的自动降级备用模型
+    llm_fallback_base_url: str | None = None
+    llm_fallback_api_key: str = ""
     llm_vision_model: str | None = None  # 图片分析专用视觉模型（如主模型无视觉，如 DeepSeek）；空则用主模型
     llm_embedding_model: str = "text-embedding-3-small"  # RAG 政策向量化模型（OpenAI 兼容 embeddings）
     llm_timeout_s: float = 30.0
     llm_max_retries: int = 2
     llm_pii_redaction: bool = True
+    prompt_guard_mode: Literal["off", "audit", "block"] = "audit"
+    daily_token_budget: int = 0  # 0 = 不限制；>0 启用租户日 Token 预算熔断
+    langfuse_enabled: bool = False
+    otel_enabled: bool = False
     rag_threshold: float = 0.72  # RAG 相似度阈值（按 embedding 模型调整：OpenAI 0.72；bge-m3 等本地模型通常 0.5-0.6）
     llm_embedding_base_url: str | None = None  # embedding 独立端点（如 DeepSeek 无 embedding，需配硅基流动/智谱/OpenAI）；留空 = 用 llm_base_url
     prompts_dir: Path = Path("data/prompts")  # system prompt 模板目录（adjudicate/image_analysis/extract_order/translate.md）
@@ -107,9 +115,13 @@ class Settings(BaseSettings):
     misjudgment_min_samples: int = 20
     auto_reply_unmatched_email: bool = True  # 生产建议 false（或 shadow/copilot 模式自动抑制直发）
 
-    # --- 工作台鉴权、CORS 与双人审批 ---
+    # --- 工作台鉴权、限流、CORS 与双人审批 ---
     auth_enabled: bool = False
     auth_tokens: dict[str, dict[str, str]] = Field(default_factory=dict)
+    auth_jwt_secret: str = ""
+    auth_jwt_issuer: str = ""
+    auth_jwt_audience: str = ""
+    rate_limit_rpm: int = 0  # 0 = 不限制；>0 启用每分钟每用户/IP 滑动窗口限流
     cors_origins: list[str] = Field(default_factory=list)
     dual_approval_enabled: bool = False
     dual_approval_threshold: float = 100.0

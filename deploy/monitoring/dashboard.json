@@ -1,0 +1,41 @@
+{
+  "title": "ASDA 售后纠纷 Agent 企业级可观测看板",
+  "uid": "asda-enterprise-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "HTTP QPS & 5xx 错误率",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum(rate(asda_http_requests_total[1m])) by (status)", "legendFormat": "HTTP {{status}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "流水线案件处理状态分布",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum(increase(asda_pipeline_cases_total[15m])) by (band, status)", "legendFormat": "{{band}} / {{status}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "风控硬闸门拦截统计",
+      "type": "bargauge",
+      "targets": [
+        { "expr": "sum(increase(asda_risk_gate_hits_total[1h])) by (gate)", "legendFormat": "{{gate}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "安全与降级事件（限流 / 注入 / Fallback / 预算）",
+      "type": "stat",
+      "targets": [
+        { "expr": "sum(increase(asda_security_events_total[1h])) by (kind)", "legendFormat": "{{kind}}" }
+      ]
+    }
+  ]
+}

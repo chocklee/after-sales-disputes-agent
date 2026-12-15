@@ -10,6 +10,7 @@ import hmac
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any, Literal
 
+from asda_core.security import JWTError, verify_jwt_hs256
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel
 
@@ -53,6 +54,23 @@ async def get_current_user(request: Request) -> AuthUser:
         )
 
     entry = _match_token(token, getattr(settings, "auth_tokens", {}) or {})
+    if entry is None:
+        jwt_secret = getattr(settings, "auth_jwt_secret", "") or ""
+        if jwt_secret:
+            try:
+                claims = verify_jwt_hs256(
+                    token,
+                    jwt_secret,
+                    issuer=getattr(settings, "auth_jwt_issuer", "") or None,
+                    audience=getattr(settings, "auth_jwt_audience", "") or None,
+                )
+                entry = {
+                    "user_id": str(claims.get("sub") or claims.get("user_id") or "jwt_user"),
+                    "role": str(claims.get("role", "viewer")),
+                    "store_id": str(claims.get("store_id", "*")),
+                }
+            except JWTError:
+                entry = None
     if entry is None:
         raise HTTPException(
             status_code=401,

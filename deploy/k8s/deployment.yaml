@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: asda-api
+  labels:
+    app: asda-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: asda-api
+  template:
+    metadata:
+      labels:
+        app: asda-api
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: asda-api
+          image: asda-api:latest
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: asda-secrets
+            - configMapRef:
+                name: asda-config
+          env:
+            - name: ASDA_APP_ENV
+              value: production
+            - name: ASDA_AUTH_ENABLED
+              value: "true"
+            - name: ASDA_LOG_FORMAT
+              value: json
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: asda-api
+spec:
+  selector:
+    app: asda-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000
