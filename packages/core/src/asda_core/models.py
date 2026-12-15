@@ -28,7 +28,15 @@ class Verdict(BaseModel):
     liability: Liability
     confidence: float = Field(ge=0.0, le=1.0)
     policy_citations: list[PolicyCitation] = Field(default_factory=list)
-    suggested_action: Literal["replacement", "refund", "reject", "investigate", "escalate"] = "escalate"
+    suggested_action: Literal[
+        "replacement",
+        "refund",
+        "partial_refund",
+        "reject",
+        "investigate",
+        "escalate",
+        "a2z_defense",
+    ] = "escalate"
     needs_human: bool = True
     reason_en: str = ""
     reason_zh: str = ""

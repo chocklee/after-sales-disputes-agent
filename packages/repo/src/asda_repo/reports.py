@@ -8,14 +8,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from asda_repo.orm import ActionORM, CaseORM
+from asda_repo.orm import ActionORM, CaseORM, WeeklyReportSnapshotORM
 
 # 报表展示用中文标签（与交接包/前端保持一致）
 ISSUE_ZH = {"lost": "丢件", "damaged": "运输破损", "quality": "质量投诉", "not_as_described": "与描述不符", "wrong_item": "错发", "other": "其他"}
@@ -51,6 +53,13 @@ class WeeklyReport:
         """某原因环比增减（本周 - 上周）。"""
         current = next((r.count for r in self.by_issue if r.key == key), 0)
         return current - self.prev_week_issue.get(key, 0)
+
+    def to_dict(self) -> dict[str, Any]:
+        """序列化为 JSON 友好字典（供 API 与快照落库使用）。"""
+        data = asdict(self)
+        data["week_start"] = self.week_start.isoformat()
+        data["week_end"] = self.week_end.isoformat()
+        return data
 
 
 def _week_bounds(week_end: date | None) -> tuple[datetime, datetime]:
@@ -197,4 +206,72 @@ def render_csv(report: WeeklyReport) -> str:
     return "\n".join(out)
 
 
-__all__ = ["WeeklyReport", "build_weekly_report", "render_csv", "render_markdown"]
+class WeeklyReportRepository:
+    """每周报表快照仓储（PostgreSQL 落库与历史查询）。"""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._sf = session_factory
+
+    async def save(self, store_code: str, report: WeeklyReport) -> dict[str, Any]:
+        payload = report.to_dict()
+        markdown = render_markdown(report)
+        now = datetime.now(UTC)
+        async with self._sf() as session:
+            async with session.begin():
+                stmt = (
+                    pg_insert(WeeklyReportSnapshotORM)
+                    .values(
+                        id=uuid4(),
+                        store_code=store_code,
+                        week_start=report.week_start,
+                        week_end=report.week_end,
+                        report=payload,
+                        markdown=markdown,
+                        created_at=now,
+                    )
+                    .on_conflict_do_update(
+                        constraint="uq_weekly_report_store_week",
+                        set_={"week_end": report.week_end, "report": payload, "markdown": markdown, "created_at": now},
+                    )
+                )
+                await session.execute(stmt)
+        return {
+            "store_code": store_code,
+            "week_start": report.week_start.isoformat(),
+            "week_end": report.week_end.isoformat(),
+            "report": payload,
+            "markdown": markdown,
+            "created_at": now.isoformat(),
+        }
+
+    async def list(self, store_code: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        async with self._sf() as session:
+            stmt = (
+                select(WeeklyReportSnapshotORM)
+                .order_by(WeeklyReportSnapshotORM.week_start.desc())
+                .limit(max(1, min(limit, 100)))
+            )
+            if store_code:
+                stmt = stmt.where(WeeklyReportSnapshotORM.store_code == store_code)
+            rows = (await session.execute(stmt)).scalars().all()
+            return [
+                {
+                    "id": str(r.id),
+                    "store_code": r.store_code,
+                    "week_start": r.week_start.isoformat(),
+                    "week_end": r.week_end.isoformat(),
+                    "report": r.report,
+                    "markdown": r.markdown,
+                    "created_at": r.created_at.isoformat(),
+                }
+                for r in rows
+            ]
+
+
+__all__ = [
+    "WeeklyReport",
+    "WeeklyReportRepository",
+    "build_weekly_report",
+    "render_csv",
+    "render_markdown",
+]

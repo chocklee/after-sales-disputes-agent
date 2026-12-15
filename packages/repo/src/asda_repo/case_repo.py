@@ -9,12 +9,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
 from asda_core.enums import CaseStatus, Channel, EvidenceType, IssueType, Liability, RiskBand
 from asda_core.models import Case, EvidenceItem, Verdict
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from asda_repo.orm import AuditLogORM, CaseORM, EvidenceORM, HumanReviewORM
@@ -236,6 +237,40 @@ class CaseRepository:
                     )
                 )
         return case
+
+    async def save_handoff(self, case_id: UUID, handoff: dict[str, Any]) -> Case | None:
+        """持久化更新 case.handoff（供双人复核 pending_approval 暂存）。"""
+        async with self._sf() as session:
+            async with session.begin():
+                row = (
+                    await session.execute(select(CaseORM).where(CaseORM.id == case_id).with_for_update())
+                ).scalar_one_or_none()
+                if row is None:
+                    return None
+                row.handoff = handoff
+                row.updated_at = datetime.now(UTC)
+            return await self.get(case_id)
+
+    async def get_recent_review_stats(self, days: int = 7) -> tuple[int, int]:
+        """统计近期人工复核总次数与覆盖次数（modified/rejected），供误判熔断检查。"""
+        since = datetime.now(UTC) - timedelta(days=days)
+        async with self._sf() as session:
+            total = (
+                await session.execute(
+                    select(func.count()).select_from(HumanReviewORM).where(HumanReviewORM.reviewed_at >= since)
+                )
+            ).scalar_one()
+            overrides = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(HumanReviewORM)
+                    .where(
+                        HumanReviewORM.reviewed_at >= since,
+                        HumanReviewORM.decision.in_(("modified", "rejected")),
+                    )
+                )
+            ).scalar_one()
+            return int(total or 0), int(overrides or 0)
 
     @staticmethod
     async def _load_case(session: AsyncSession, row: CaseORM) -> Case:

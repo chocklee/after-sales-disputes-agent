@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import email
+import hashlib
 import imaplib
 import re
 from datetime import UTC, datetime
@@ -105,7 +106,8 @@ def parse_email_message(raw: bytes) -> dict[str, Any]:
     text = _body_text(msg)
     attachments = _attachments(msg)
     if not message_id:
-        message_id = f"no-mid-{hash((date_raw or '', from_addr, subject)) & 0xFFFFFFFF:08x}"
+        digest = hashlib.sha256(f"{date_raw or ''}|{from_addr}|{subject}".encode()).hexdigest()[:16]
+        message_id = f"no-mid-{digest}"
 
     # 邮件主题常带订单号（Re: Your order #123-456... / Amazon order 123-456-789），
     # 顺手放 order_hint 供流水线正则/LLM 抽取前先用（事件 hint 优先级最高）

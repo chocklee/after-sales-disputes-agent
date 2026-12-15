@@ -68,6 +68,15 @@ class MockSpApiConnector:
         resp.raise_for_status()
         return resp.json()
 
+    async def get_buyer_history(self, customer_id: str) -> dict[str, Any] | None:
+        """按买家标识查询近 90 天 / 7 天售后与差评画像（供 G2 闸门使用）。"""
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(f"{self.base_url}/buyers/{customer_id}", timeout=10)
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+
     async def get_attachment(self, uri: str) -> bytes | None:
         """下载附件字节：s3://mock-bucket/<path> → data/fixtures/<path>（真实环境从对象存储读）。
 
@@ -114,6 +123,17 @@ class MockSpApiConnector:
         """发送邮件（mock 记录；生产走邮件服务/Mailpit）。"""
         async with httpx.AsyncClient() as client:
             resp = await client.post(f"{self.base_url}/emails", json={"to": to, "subject": subject, "body": body}, timeout=10)
+            resp.raise_for_status()
+        return resp.json()
+
+    async def submit_a2z_defense(self, claim_id: str, content: str) -> dict[str, Any]:
+        """提交 A2Z 索赔辩护函（mock_server /a2z/defense）。"""
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(
+                f"{self.base_url}/a2z/defense",
+                json={"claim_id": claim_id, "content": content},
+                timeout=10,
+            )
             resp.raise_for_status()
         return resp.json()
 

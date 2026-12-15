@@ -32,8 +32,10 @@ def _buyer_score(profile: BuyerProfile | None, weights: dict[str, float] | None 
     if profile is None:
         return 0.2  # 画像缺失：中性偏低（冷启动期由其他因子兜底）
     w = weights or DEFAULT_BUYER_WEIGHTS
-    a2z = min(profile.a2z_count_90d / 3, 1.0)
-    refund = min(profile.refund_rate_90d / 0.3, 1.0)
+    a2z_count = int(getattr(profile, "a2z_count_90d", 0) or 0)
+    refund_rate = float(getattr(profile, "refund_rate_90d", 0.0) or 0.0)
+    a2z = min(a2z_count / 3, 1.0)
+    refund = min(refund_rate / 0.3, 1.0)
     return min(w["a2z"] * a2z + w["refund"] * refund, 1.0)
 
 
@@ -51,6 +53,7 @@ def hard_gates(
     daily_refund_limit: float | None = None,
     g2_a2z_count: int = 2,
     g2_refund_rate: float = 0.30,
+    g2_cases_7d: int = 2,
     g3_evidence_min: float = 0.4,
     g4_confidence_min: float = 0.6,
 ) -> list[str]:
@@ -60,7 +63,12 @@ def hard_gates(
         gates.append("G1")
     if daily_refund_limit is not None and amount > 0 and (daily_refund_total + amount) > daily_refund_limit:
         gates.append("G1_DAILY")
-    if buyer is not None and (buyer.a2z_count_90d >= g2_a2z_count or buyer.refund_rate_90d > g2_refund_rate):
+    if buyer is not None and (
+        int(getattr(buyer, "a2z_count_90d", 0) or 0) >= g2_a2z_count
+        or float(getattr(buyer, "refund_rate_90d", 0.0) or 0.0) > g2_refund_rate
+        or int(getattr(buyer, "cases_7d", 0) or 0) >= g2_cases_7d
+        or bool(getattr(buyer, "bad_review_flag", False))
+    ):
         gates.append("G2")
     if evidence_score < g3_evidence_min:
         gates.append("G3")

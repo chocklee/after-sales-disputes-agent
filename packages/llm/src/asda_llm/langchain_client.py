@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from asda_llm.client import guess_image_mime
 from asda_llm.errors import LLMError
+from asda_llm.pii import redact_pii
 from asda_llm.prompts import PromptStore
 
 _MARKDOWN_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
@@ -88,19 +89,27 @@ class LangChainLLMClient:
     def __init__(self, settings: Settings, prompts: PromptStore | None = None) -> None:
         if not settings.llm_api_key:
             raise LLMError("ASDA_LLM_API_KEY 未配置：LLM 需要真实 API key（可在 .env 设置）")
+        self._pii_redaction = settings.llm_pii_redaction
         self._chat = ChatOpenAI(
             model=settings.llm_model,
             api_key=SecretStr(settings.llm_api_key),
             base_url=settings.llm_base_url or None,
             temperature=0,
+            timeout=settings.llm_timeout_s,
+            max_retries=settings.llm_max_retries,
         )
         self._vision_chat = ChatOpenAI(
             model=settings.llm_vision_model or settings.llm_model,
             api_key=SecretStr(settings.llm_api_key),
             base_url=settings.llm_base_url or None,
             temperature=0,
+            timeout=settings.llm_timeout_s,
+            max_retries=settings.llm_max_retries,
         )
         self._prompts = prompts or PromptStore(Path(settings.prompts_dir))
+
+    def _safe_text(self, text: str) -> str:
+        return redact_pii(text) if getattr(self, "_pii_redaction", True) else text
 
     # ---------- 裁决（结构化输出绑定 Verdict） ----------
 
@@ -117,7 +126,7 @@ class LangChainLLMClient:
     ) -> Verdict:
         user = {
             "店铺市场": marketplace,
-            "买家消息(英译)": buyer_message_en,
+            "买家消息(英译)": self._safe_text(buyer_message_en),
             "订单摘要": order_summary,
             "物流分析": logistics_summary,
             "图片分析": image_analyses,
@@ -148,7 +157,7 @@ class LangChainLLMClient:
                 SystemMessage(content=self._prompts.get("policy_query")),
                 HumanMessage(
                     content=json.dumps(
-                        {"买家消息": buyer_message_en, "订单类目": category or "未知"},
+                        {"买家消息": self._safe_text(buyer_message_en), "订单类目": category or "未知"},
                         ensure_ascii=False,
                     )
                 ),
@@ -180,7 +189,7 @@ class LangChainLLMClient:
         result = await self._chat.ainvoke(
             [
                 SystemMessage(content=self._prompts.get("email_reply")),
-                HumanMessage(content=f"买家邮件：\n{buyer_message_en}\n\n背景：{context}"),
+                HumanMessage(content=f"买家邮件：\n{self._safe_text(buyer_message_en)}\n\n背景：{context}"),
             ]
         )
         return str(result.content).strip()
@@ -230,7 +239,7 @@ class LangChainLLMClient:
         resp = await self._chat.ainvoke(
             [
                 SystemMessage(content=self._prompts.render("translate", target_lang=target_lang)),
-                HumanMessage(content=text),
+                HumanMessage(content=self._safe_text(text)),
             ]
         )
         return str(resp.content).strip()
@@ -243,7 +252,7 @@ class LangChainLLMClient:
         result = await structured.ainvoke(
             [
                 SystemMessage(content=self._prompts.get("signals")),
-                HumanMessage(content=text),
+                HumanMessage(content=self._safe_text(text)),
             ]
         )
         if not isinstance(result, _SignalsOut):

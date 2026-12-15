@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, TypedDict
@@ -24,6 +25,7 @@ from uuid import uuid4
 from asda_core.config import Settings, get_settings
 from asda_core.enums import CaseStatus, Channel, EvidenceType, RiskBand
 from asda_core.logging import get_logger, kv
+from asda_core.metrics import metrics
 from asda_core.models import Case, Verdict
 from asda_executors import Executor, MemoryActionRepository
 from asda_risk import decide_band, hard_gates, risk_score
@@ -99,6 +101,55 @@ def _handoff_logistics(bundle: EvidenceBundle) -> dict[str, Any] | None:
     }
 
 
+def build_a2z_defense_letter(case: Case) -> str:
+    """基于 Case 证据链生成结构化 A-to-Z 申诉辩护函草稿。"""
+    order_no = case.order_number or "N/A"
+    claim_ref = case.channel_ref
+    lines = [
+        f"A-to-Z Guarantee Claim Defense — Claim {claim_ref}",
+        f"Order Number: {order_no}",
+        "",
+    ]
+
+    tracking_ev = next((e.payload for e in case.evidence if e.evidence_type == EvidenceType.TRACKING_EVENTS), None)
+    logistics_ev = next((e.payload for e in case.evidence if e.evidence_type == EvidenceType.LOGISTICS_EVENT), None)
+    if logistics_ev:
+        delivered = bool(logistics_ev.get("delivered"))
+        proof = logistics_ev.get("delivery_proof") or {}
+        lines.append("1. Fulfillment & Delivery Verification:")
+        if delivered:
+            sig = proof.get("signature") or "on file"
+            addr = proof.get("address") or "verified shipping address"
+            lines.append(
+                f"   - Carrier tracking confirms delivery at {logistics_ev.get('delivered_at') or 'recorded timestamp'} "
+                f"(signature: {sig}, address: {addr})."
+            )
+        else:
+            anomalies = ", ".join(a.get("type", "") for a in (logistics_ev.get("anomalies") or [])) or "none"
+            lines.append(f"   - Delivery status: not yet delivered; detected anomalies: {anomalies}.")
+    if tracking_ev:
+        carrier = tracking_ev.get("carrier") or "Carrier"
+        tracking_no = tracking_ev.get("tracking_number") or "N/A"
+        lines.append(f"   - Carrier: {carrier}, Tracking #: {tracking_no}.")
+
+    if case.verdict:
+        lines.extend([
+            "",
+            "2. Adjudication Summary:",
+            f"   - Liability Assessment: {case.verdict.liability.value} ({case.verdict.reason_en or case.verdict.reason_zh})",
+        ])
+        if case.verdict.policy_citations:
+            cits = ", ".join(c.policy_id for c in case.verdict.policy_citations)
+            lines.append(f"   - Referenced Policies: {cits}")
+
+    lines.extend([
+        "",
+        "3. Request:",
+        "   - Based on the documented evidence above, please deny/close the claim without defect impact to seller metrics.",
+    ])
+    return "\n".join(lines)
+
+
 class PipelineState(TypedDict, total=False):
     event: dict[str, Any]
     case: Case
@@ -107,6 +158,9 @@ class PipelineState(TypedDict, total=False):
     band: RiskBand
     gates: list[str]
     handoff: dict[str, Any]
+    rollout_mode: str
+    rollout_reason: str
+    can_auto_execute: bool
     error: str  # 异常/升级原因（订单查无、执行失败等）
     skip: bool  # 终态 case 收到重复事件 → 短路不重复处理
 
@@ -126,12 +180,14 @@ class Pipeline:
         repo: Any = None,  # CaseRepository | None（延迟 import 避免硬依赖）
         executor: Any = None,  # Executor | None；None = 内存动作仓库（测试/演示）
         rag: Any = None,  # PolicyRetriever | None；None = LLM 裁决不附带政策条款
+        review_stats_provider: Callable[[], Awaitable[tuple[int, int]]] | None = None,
     ) -> None:
         self.ports = ports
         self.llm = llm
         self.settings = settings or get_settings()
         self.repo = repo
         self.rag = rag
+        self._review_stats_provider = review_stats_provider
         self._templates = TemplateStore(self.settings.templates_dir)
         # 统一执行器：幂等键 + actions 落库 + 重试（无 repo 时用内存动作仓库）
         self.executor = executor or Executor(ports=ports, action_repo=MemoryActionRepository(), templates=self._templates)
@@ -285,16 +341,25 @@ class Pipeline:
             except Exception as e:  # noqa: BLE001 —— 下载/分析失败降级：判定仍可基于买家描述 + has_image
                 self._trace_llm(case, "analyze_image", {"uri": att["uri"], "error": "failed", "detail": str(e)[:300]}, 0, ok=False)
 
+        buyer_profile = event.get("buyer")
+        if buyer_profile is None and order.get("customer_id") and hasattr(self.ports, "get_buyer_history"):
+            try:
+                buyer_profile = await self.ports.get_buyer_history(str(order["customer_id"]))
+            except Exception:  # noqa: BLE001 —— 画像采集失败不阻塞主流程
+                buyer_profile = None
+
         bundle = EvidenceBundle(
             order=order,
             logistics=logistics,
             tracking=tracking,
             images=image_analyses,
             messages=[{**event, "translated_text": translated}],
-            buyer_profile=event.get("buyer"),
+            buyer_profile=buyer_profile,
             signals=signals,
         )
         case.add_evidence(EvidenceType.ORDER_SNAPSHOT, order)
+        if buyer_profile is not None:
+            case.add_evidence(EvidenceType.BUYER_PROFILE, buyer_profile)
         # 原始轨迹全量落证据链（审计/人工复核可回放，与订单快照同理：存输入不只存结论）
         if tracking is not None:
             case.add_evidence(EvidenceType.TRACKING_EVENTS, tracking)
@@ -333,6 +398,11 @@ class Pipeline:
             return {"error": "order_not_found"}  # 回复生成失败 → 仍转人工（原逻辑）
 
         to = event.get("from_email") or "customer@example.com"
+        if not self.settings.auto_reply_unmatched_email or self.settings.execution_mode in ("shadow", "copilot"):
+            case.add_evidence(EvidenceType.MESSAGE_TEXT, {"text": reply, "kind": "draft_email_reply", "to": to})
+            logger.info(f"email.auto_reply_suppressed {kv(case_id=case.id, to=to, mode=self.settings.execution_mode)}")
+            return {"error": f"email_drafted:{reason}"}
+
         subject = "Re: Your recent inquiry - we need a little more information"
         sent = await self.ports.send_email(to, subject, reply)
         logger.info(f"email.auto_replied {kv(case_id=case.id, to=to, email_id=sent.get('email_id'), reason=reason)}")
@@ -443,18 +513,22 @@ class Pipeline:
                 except Exception:
                     self._trace_llm(case, "extract_policy_query", {"error": "failed"}, 0, ok=False, input=text)
                 t0 = time.perf_counter()
-                policy_chunks = await self.rag.retrieve(
-                    query_text,
-                    marketplace=order.get("marketplace", "amazon_us"),
-                    category=category,
-                )
-                self._trace_llm(case, "rag.retrieve",
-                                {"query": query_text[:200], "marketplace": order.get("marketplace", "amazon_us"),
-                                 "category": category, "hits": len(policy_chunks),
-                                 "policy_ids": [c.get("policy_id") for c in policy_chunks]},
-                                (time.perf_counter() - t0) * 1000,
-                                input={"query": query_text, "marketplace": order.get("marketplace", "amazon_us"), "category": category},
-                                output=policy_chunks)
+                try:
+                    policy_chunks = await self.rag.retrieve(
+                        query_text,
+                        marketplace=order.get("marketplace", "amazon_us"),
+                        category=category,
+                    )
+                    self._trace_llm(case, "rag.retrieve",
+                                    {"query": query_text[:200], "marketplace": order.get("marketplace", "amazon_us"),
+                                     "category": category, "hits": len(policy_chunks),
+                                     "policy_ids": [c.get("policy_id") for c in policy_chunks]},
+                                    (time.perf_counter() - t0) * 1000,
+                                    input={"query": query_text, "marketplace": order.get("marketplace", "amazon_us"), "category": category},
+                                    output=policy_chunks)
+                except Exception as e:  # noqa: BLE001
+                    self._trace_llm(case, "rag.retrieve", {"error": "failed", "detail": str(e)[:200]}, 0, ok=False)
+                    policy_chunks = []
             logger.info(f"adjudicate.llm {kv(case_id=case.id, rag_hits=len(policy_chunks), marketplace=order.get('marketplace', 'amazon_us'))}")
             t0 = time.perf_counter()
             adjudicate_input = {
@@ -475,8 +549,20 @@ class Pipeline:
                 "policy_chunks": policy_chunks,
                 "auto_refund_limit": self.settings.auto_refund_limit,
             }
-            llm_result = await self.llm.adjudicate(**adjudicate_input)
-            verdict = Verdict.model_validate(llm_result)
+            try:
+                llm_result = await self.llm.adjudicate(**adjudicate_input)
+                verdict = Verdict.model_validate(llm_result)
+            except Exception as e:  # noqa: BLE001 —— 裁决异常绝不崩溃，降级转人工
+                self._trace_llm(
+                    case,
+                    "adjudicate",
+                    {"error": "failed", "detail": str(e)[:200]},
+                    (time.perf_counter() - t0) * 1000,
+                    ok=False,
+                    input=adjudicate_input,
+                )
+                logger.warning(f"adjudicate.failed {kv(case_id=case.id, error=type(e).__name__)}")
+                return {"error": f"adjudicate_failed:{type(e).__name__}"}
             self._trace_llm(case, "adjudicate",
                             {"marketplace": order.get("marketplace", "amazon_us"),
                              "policy_chunks": len(policy_chunks),
@@ -513,7 +599,7 @@ class Pipeline:
         order = bundle.order or {}
         amount = float(order.get("amount_total") or 0.0)
 
-        buyer = state["event"].get("buyer")
+        buyer = bundle.buyer_profile or state["event"].get("buyer")
         buyer_profile = SimpleNamespace(**buyer) if buyer else None
 
         skus = [i.get("sku", "") for i in order.get("items", [])]
@@ -536,9 +622,12 @@ class Pipeline:
             daily_refund_limit=self.settings.daily_refund_limit,
             g2_a2z_count=self.settings.gate_g2_a2z_count,
             g2_refund_rate=self.settings.gate_g2_refund_rate,
+            g2_cases_7d=self.settings.gate_g2_cases_7d,
             g3_evidence_min=self.settings.gate_g3_evidence_min,
             g4_confidence_min=self.settings.gate_g4_confidence_min,
         )
+        for gate in gates:
+            metrics.inc_gate(gate)
         score = risk_score(
             amount=amount,
             buyer=buyer_profile,
@@ -553,10 +642,53 @@ class Pipeline:
         if verdict.needs_human and band == RiskBand.GREEN:
             band = RiskBand.YELLOW  # LLM 显式要求人工 → 升档
 
+        effective_mode = self.settings.execution_mode
+        rollout_reason = ""
+        if effective_mode in ("canary", "full"):
+            total_reviews, overrides = 0, 0
+            if self._review_stats_provider is not None:
+                total_reviews, overrides = await self._review_stats_provider()
+            elif self.repo is not None and hasattr(self.repo, "get_recent_review_stats"):
+                try:
+                    total_reviews, overrides = await self.repo.get_recent_review_stats()
+                except Exception:  # noqa: BLE001
+                    total_reviews, overrides = 0, 0
+            if (
+                total_reviews >= self.settings.misjudgment_min_samples
+                and (overrides / total_reviews) > self.settings.misjudgment_circuit_breaker_rate
+            ):
+                effective_mode = "copilot"
+                rollout_reason = "circuit_breaker_tripped"
+                logger.warning(
+                    f"rollout.circuit_breaker {kv(case_id=case.id, total=total_reviews, overrides=overrides)}"
+                )
+
+        can_auto_execute = False
+        if band == RiskBand.GREEN:
+            if effective_mode == "full":
+                can_auto_execute = True
+            elif effective_mode == "canary":
+                if amount <= self.settings.canary_max_amount and case.channel.value in self.settings.canary_channels:
+                    can_auto_execute = True
+                else:
+                    rollout_reason = rollout_reason or "canary_filtered"
+            elif effective_mode == "copilot":
+                rollout_reason = rollout_reason or "copilot_mode"
+            elif effective_mode == "shadow":
+                rollout_reason = rollout_reason or "shadow_mode"
+
         case.risk_score = round(score, 3)
         case.risk_band = band
-        logger.info(f"risk.scored {kv(case_id=case.id, score=round(score, 3), band=band.value, gates=gates)}")
-        return {"band": band, "gates": gates}
+        logger.info(
+            f"risk.scored {kv(case_id=case.id, score=round(score, 3), band=band.value, gates=gates, mode=effective_mode, auto=can_auto_execute)}"
+        )
+        return {
+            "band": band,
+            "gates": gates,
+            "rollout_mode": effective_mode,
+            "rollout_reason": rollout_reason,
+            "can_auto_execute": can_auto_execute,
+        }
 
     async def execute_actions(self, state: PipelineState) -> dict[str, Any]:
         case: Case = state["case"]
@@ -570,7 +702,7 @@ class Pipeline:
         sku = items[0].get("sku", "") if items else ""
 
         params: dict[str, Any] = {"order_number": order_number}
-        if verdict.suggested_action == "refund":
+        if verdict.suggested_action in ("refund", "partial_refund"):
             params["amount"] = float(order.get("amount_total") or 0.0)
         elif verdict.suggested_action == "replacement":
             params["sku"] = sku
@@ -589,6 +721,11 @@ class Pipeline:
             return {"error": "action_needs_human"}  # 幂等命中但历史失败：转人工
 
         case.transition(CaseStatus.CLOSED)
+        metrics.inc_case(
+            case.risk_band.value if case.risk_band else "unknown",
+            state.get("rollout_mode") or self.settings.execution_mode,
+            case.status.value,
+        )
         if self.repo is not None:
             await self.repo.update(case)
         return {}
@@ -597,13 +734,16 @@ class Pipeline:
         case: Case = state["case"]
         verdict: Verdict | None = state.get("verdict")
         error = state.get("error")
+        rollout_mode = state.get("rollout_mode") or self.settings.execution_mode
+        rollout_reason = state.get("rollout_reason") or ""
 
         if case.status in (CaseStatus.OPEN, CaseStatus.EVIDENCE_COLLECTING):
             case.transition(CaseStatus.ESCALATED)
         else:
             case.transition(CaseStatus.AWAITING_HUMAN)
 
-        handoff = {
+        bundle = state.get("bundle")
+        handoff: dict[str, Any] = {
             "summary_zh": f"{_HANDOFF_CHANNEL_ZH.get(case.channel.value, case.channel.value)} #{case.channel_ref}，"
                           f"订单 {case.order_number or '未知'}，"
                           f"判定 {_HANDOFF_LIABILITY_ZH.get(verdict.liability.value, verdict.liability.value) if verdict else '无法判定'}，"
@@ -612,18 +752,34 @@ class Pipeline:
             "suggested_action": ("refund" if error == "replacement_failed"
                                  else (verdict.suggested_action if verdict else "escalate")),
             # 人工确认执行时需要：建议退款金额 / 补发 SKU（来自订单快照）
-            "suggested_amount": float(state["bundle"].order.get("amount_total") or 0.0) if state.get("bundle") and state["bundle"].order else None,
-            "suggested_sku": (state["bundle"].order.get("items") or [{}])[0].get("sku") if state.get("bundle") and state["bundle"].order else None,
+            "suggested_amount": float(bundle.order.get("amount_total") or 0.0) if bundle and bundle.order else None,
+            "suggested_sku": (bundle.order.get("items") or [{}])[0].get("sku") if bundle and bundle.order else None,
             "confidence": verdict.confidence if verdict else 0.0,
             "risk_flags": state.get("gates", []),
             # 物流摘要：轨迹事件全量在证据链（TRACKING_EVENTS），这里带精简版供快速决策
-            "logistics": _handoff_logistics(state["bundle"]) if state.get("bundle") else None,
+            "logistics": _handoff_logistics(bundle) if bundle else None,
+            "buyer_profile": bundle.buyer_profile if bundle else None,
+            "rollout_mode": rollout_mode,
+            "rollout_reason": rollout_reason or None,
             "error": error,
         }
+        if rollout_mode == "shadow":
+            band = state.get("band")
+            handoff["shadow_decision"] = {
+                "would_execute": band == RiskBand.GREEN,
+                "band": band.value if band is not None else None,
+                "suggested_action": handoff["suggested_action"],
+                "suggested_amount": handoff["suggested_amount"],
+            }
         case.handoff = handoff
+        metrics.inc_case(
+            case.risk_band.value if case.risk_band else "unknown",
+            rollout_mode,
+            case.status.value,
+        )
         if self.repo is not None:
             await self.repo.update(case)
-        logger.info(f"case.escalated {kv(case_id=case.id, status=case.status.value, error=error, gates=state.get('gates'))}")
+        logger.info(f"case.escalated {kv(case_id=case.id, status=case.status.value, error=error, gates=state.get('gates'), mode=rollout_mode)}")
         return {"handoff": handoff}
 
     # ---------- 路由 ----------
@@ -638,8 +794,14 @@ class Pipeline:
         return "escalate" if state.get("error") else "adjudicate"
 
     @staticmethod
+    def route_after_adjudicate(state: PipelineState) -> str:
+        return "escalate" if state.get("error") else "risk_score"
+
+    @staticmethod
     def route_by_band(state: PipelineState) -> str:
-        return "execute" if state.get("band") == RiskBand.GREEN else "escalate"
+        if state.get("band") == RiskBand.GREEN and state.get("can_auto_execute", True):
+            return "execute"
+        return "escalate"
 
     @staticmethod
     def route_after_execute(state: PipelineState) -> str:
@@ -662,7 +824,7 @@ class Pipeline:
             {"collect_evidence": "collect_evidence", "done": END},
         )
         g.add_conditional_edges("collect_evidence", self.route_after_evidence, {"adjudicate": "adjudicate", "escalate": "escalate"})
-        g.add_edge("adjudicate", "risk_score")
+        g.add_conditional_edges("adjudicate", self.route_after_adjudicate, {"risk_score": "risk_score", "escalate": "escalate"})
         g.add_conditional_edges("risk_score", self.route_by_band, {"execute": "execute_actions", "escalate": "escalate"})
         g.add_conditional_edges("execute_actions", self.route_after_execute, {"escalate": "escalate", "done": END})
         g.add_edge("escalate", END)

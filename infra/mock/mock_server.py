@@ -236,6 +236,38 @@ def list_claims() -> dict[str, Any]:
     return {"claims": CLAIMS}
 
 
+_BUYER_PROFILES: dict[str, dict[str, Any]] = {
+    "cust_risky_01": {
+        "customer_id": "cust_risky_01",
+        "a2z_count_90d": 3,
+        "refund_rate_90d": 0.42,
+        "cases_7d": 3,
+        "bad_review_flag": True,
+    },
+    "cust_normal_01": {
+        "customer_id": "cust_normal_01",
+        "a2z_count_90d": 0,
+        "refund_rate_90d": 0.05,
+        "cases_7d": 0,
+        "bad_review_flag": False,
+    },
+}
+
+
+@app.get("/buyers/{customer_id}")
+def get_buyer_history(customer_id: str) -> dict[str, Any]:
+    """模拟买家历史画像查询，供 G2 防薅羊毛闸门使用。"""
+    if customer_id in _BUYER_PROFILES:
+        return _BUYER_PROFILES[customer_id]
+    return {
+        "customer_id": customer_id,
+        "a2z_count_90d": 0,
+        "refund_rate_90d": 0.0,
+        "cases_7d": 0,
+        "bad_review_flag": False,
+    }
+
+
 class DefenseRequest(BaseModel):
     claim_id: str
     content: str

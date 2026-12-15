@@ -138,6 +138,22 @@ class PolicyChunkORM(Base):
     document_id: Mapped[UUID] = mapped_column(ForeignKey("policy_documents.id", ondelete="CASCADE"))
     chunk_index: Mapped[int] = mapped_column(Integer)
     content: Mapped[str] = mapped_column(Text)
-    embedding: Mapped[Any] = mapped_column(Vector(1536))
+    embedding: Mapped[Any] = mapped_column(Vector(1024))
 
     __table_args__ = (UniqueConstraint("document_id", "chunk_index", name="uq_policy_chunk"),)
+
+
+class WeeklyReportSnapshotORM(Base):
+    """每周退货报表快照持久化表。"""
+
+    __tablename__ = "weekly_report_snapshots"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    store_code: Mapped[str] = mapped_column(String)
+    week_start: Mapped[date] = mapped_column(Date)
+    week_end: Mapped[date] = mapped_column(Date)
+    report: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    markdown: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (UniqueConstraint("store_code", "week_start", name="uq_weekly_report_store_week"),)

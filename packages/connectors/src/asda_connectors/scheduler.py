@@ -18,6 +18,8 @@ from typing import Any, Protocol
 
 from asda_core.logging import get_logger, kv
 
+from asda_connectors.lock import DistributedLock
+
 logger = get_logger("asda.scheduler")
 
 
@@ -77,22 +79,29 @@ class PollingScheduler:
         handler: Callable[[dict[str, Any]], Awaitable[Any]],
         cursor_store: CursorStore | None = None,
         a2z_response_hours: int = 72,
+        lock: DistributedLock | None = None,
     ) -> None:
         self.channels = {c.name: c for c in channels}
         self.handler = handler
         self.cursor_store = cursor_store or MemoryCursorStore()
         self.a2z_response_hours = a2z_response_hours
+        self.lock = lock
+        self._stop_event = asyncio.Event()
 
     # ---------- 公开 API ----------
+
+    def request_stop(self) -> None:
+        """通知调度器在当前事件处理完成后优雅退出（SIGTERM/SIGINT 友好）。"""
+        self._stop_event.set()
 
     async def run(self, once: bool = False) -> None:
         """轮询主循环。once=True 单轮跑完退出（cron）；False 常驻。"""
         # 启动时恢复各通道游标（崩溃恢复断点续拉）
         for ch in self.channels.values():
             await self._restore_cursor(ch)
-        while True:
+        while not self._stop_event.is_set():
             await self._poll_due_channels()
-            if once:
+            if once or self._stop_event.is_set():
                 return
             await self._sleep_until_next()
 
@@ -111,6 +120,8 @@ class PollingScheduler:
         due = [ch for ch in self.channels.values() if ch.next_poll_at <= now]
         due.sort(key=lambda c: c.priority)  # A2Z(0) 永远先轮先处理
         for ch in due:
+            if self._stop_event.is_set():
+                break
             try:
                 await self._poll_channel(ch)
             except Exception:  # noqa: BLE001 — 单通道故障不拖垮整轮
@@ -119,35 +130,47 @@ class PollingScheduler:
                 ch.next_poll_at = time.time() + ch.interval_s
 
     async def _poll_channel(self, ch: PollChannel) -> None:
-        cursor = await self.cursor_store.get(ch.cursor_key) if ch.cursor_key else None
-        if ch.cursor_setter is not None and cursor:
-            ch.cursor_setter(cursor)
-        events = await ch.poll_fn(cursor)
-        if not events:
-            return
-        t0 = time.perf_counter()
-        ok = 0
-        failed = 0
-        for ev in events:
-            event_id = ev.get("event_id") or ev.get("channel_ref") or ""
-            if ch.name == "claims":
-                self._log_claim_deadline(ev)
-            try:
-                await self.handler(ev)
-                ok += 1
-                if ch.ack_fn is not None and event_id:
-                    await ch.ack_fn(event_id)
-            except Exception:  # noqa: BLE001 — 单事件失败不 ack，下轮重试
-                failed += 1
-                logger.exception(f"scheduler.event_failed {kv(channel=ch.name, event_id=event_id)}")
-        # 游标持久化：仅整批全部成功时推进游标，避免单条失败后游标跳过导致静默丢单
-        new_cursor = ch.cursor_getter() if ch.cursor_getter else None
-        if ch.cursor_key and new_cursor:
-            if failed == 0:
-                await self.cursor_store.set(ch.cursor_key, new_cursor)
-            else:
-                logger.warning(f"scheduler.cursor_held {kv(channel=ch.name, failed=failed, ok=ok)}")
-        logger.info(f"scheduler.polled {kv(channel=ch.name, events=len(events), ok=ok, ms=round((time.perf_counter() - t0) * 1000))}")
+        lock_key = f"asda:scheduler:{ch.name}"
+        if self.lock is not None:
+            acquired = await self.lock.try_acquire(lock_key)
+            if not acquired:
+                logger.info(f"scheduler.lock_busy {kv(channel=ch.name)}")
+                return
+        try:
+            cursor = await self.cursor_store.get(ch.cursor_key) if ch.cursor_key else None
+            if ch.cursor_setter is not None and cursor:
+                ch.cursor_setter(cursor)
+            events = await ch.poll_fn(cursor)
+            if not events:
+                return
+            t0 = time.perf_counter()
+            ok = 0
+            failed = 0
+            for ev in events:
+                if self._stop_event.is_set():
+                    break
+                event_id = ev.get("event_id") or ev.get("channel_ref") or ""
+                if ch.name == "claims":
+                    self._log_claim_deadline(ev)
+                try:
+                    await self.handler(ev)
+                    ok += 1
+                    if ch.ack_fn is not None and event_id:
+                        await ch.ack_fn(event_id)
+                except Exception:  # noqa: BLE001 — 单事件失败不 ack，下轮重试
+                    failed += 1
+                    logger.exception(f"scheduler.event_failed {kv(channel=ch.name, event_id=event_id)}")
+            # 游标持久化：仅整批全部成功且未中途停机时推进游标，避免静默丢单
+            new_cursor = ch.cursor_getter() if ch.cursor_getter else None
+            if ch.cursor_key and new_cursor:
+                if failed == 0 and not self._stop_event.is_set():
+                    await self.cursor_store.set(ch.cursor_key, new_cursor)
+                else:
+                    logger.warning(f"scheduler.cursor_held {kv(channel=ch.name, failed=failed, ok=ok)}")
+            logger.info(f"scheduler.polled {kv(channel=ch.name, events=len(events), ok=ok, ms=round((time.perf_counter() - t0) * 1000))}")
+        finally:
+            if self.lock is not None:
+                await self.lock.release(lock_key)
 
     def _log_claim_deadline(self, ev: dict[str, Any]) -> None:
         """A2Z 索赔响应时限告警：剩余 <24h 升 WARNING（最亏钱的点，需人盯）。"""
@@ -165,7 +188,11 @@ class PollingScheduler:
             logger.info(f"scheduler.a2z_deadline {kv(ref=ref, remaining_h=round(remaining_h, 1))}")
 
     async def _sleep_until_next(self) -> None:
-        """睡到下一个通道到期（无到期通道时按最短间隔兜底，防忙等）。"""
+        """睡到下一个通道到期（可被 request_stop 立即唤醒，避免 SIGTERM 延迟退出）。"""
         now = time.time()
         next_at = min((ch.next_poll_at for ch in self.channels.values()), default=now + 60)
-        await asyncio.sleep(max(0.1, next_at - now))
+        delay = max(0.1, next_at - now)
+        try:
+            await asyncio.wait_for(self._stop_event.wait(), timeout=delay)
+        except TimeoutError:
+            pass

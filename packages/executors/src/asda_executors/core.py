@@ -19,6 +19,7 @@ from typing import Any, Protocol
 from uuid import UUID, uuid4
 
 from asda_core.logging import get_logger, kv
+from asda_core.metrics import metrics
 from asda_core.templates import TemplateStore
 
 
@@ -70,7 +71,7 @@ class MemoryActionRepository:
         return sum(
             float(row.get("amount") or 0.0)
             for row in self._by_key.values()
-            if row.get("action_type") == "refund" and row.get("status") in ("pending", "success")
+            if row.get("action_type") in ("refund", "partial_refund") and row.get("status") in ("pending", "success")
         )
 
 
@@ -158,6 +159,7 @@ class Executor:
                 await self.repo.mark(
                     record["id"], status="success", payload=result, attempt_count=attempt
                 )
+                metrics.inc_action(action_type, "success")
                 logger.info(f"action.succeeded {kv(case_id=case.id, action=action_type, attempts=attempt, action_id=str(record['id']))}")
                 return ActionResult(
                     action_id=record["id"], action_type=action_type, status="success",
@@ -170,6 +172,7 @@ class Executor:
                     await asyncio.sleep(self.retry_base * (2 ** (attempt - 1)))
 
         await self.repo.mark(record["id"], status="failed", error=last_error, attempt_count=self.max_attempts)
+        metrics.inc_action(action_type, "failed")
         logger.error(f"action.failed {kv(case_id=case.id, action=action_type, attempts=self.max_attempts, error=last_error)}")
         return ActionResult(
             action_id=record["id"], action_type=action_type, status="failed",
@@ -184,13 +187,33 @@ class Executor:
         if not order_number:
             raise ValueError("no order_number for action dispatch")
 
-        if action_type == "refund":
+        if action_type in ("refund", "partial_refund"):
             amount = float(params.get("amount") or 0.0)
             if amount <= 0:
-                raise ValueError("refund requires amount > 0")
+                raise ValueError(f"{action_type} requires amount > 0")
             result = await self.ports.refund(order_number, amount)
             await self._notify(order_number, "refund")
-            return {"refund_id": result.get("refund_id"), "amount": amount, "order_number": order_number}
+            out: dict[str, Any] = {
+                "refund_id": result.get("refund_id"),
+                "amount": amount,
+                "order_number": order_number,
+            }
+            if action_type == "partial_refund":
+                out["partial"] = True
+            return out
+
+        if action_type == "a2z_defense":
+            claim_id = str(params.get("claim_id") or case.channel_ref or "")
+            content = str(params.get("content") or "").strip()
+            if not claim_id or not content:
+                raise ValueError("a2z_defense requires claim_id and content")
+            result = await self.ports.submit_a2z_defense(claim_id, content)
+            return {
+                "defense_id": result.get("defense_id"),
+                "claim_id": claim_id,
+                "status": result.get("status", "submitted"),
+                "order_number": order_number,
+            }
 
         if action_type == "replacement":
             sku = params.get("sku") or ""

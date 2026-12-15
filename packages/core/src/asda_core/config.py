@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -31,8 +32,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # --- 日志 ---
+    # --- 日志与可观测 ---
     log_level: str = "INFO"  # DEBUG | INFO | WARNING | ERROR
+    log_format: Literal["text", "json"] = "text"
 
     # --- LLM（真实 API，用户提供 key） ---
     llm_provider: str = "langchain"  # langchain（默认，统一客户端）| openai（兼容直连）| 其他
@@ -41,6 +43,9 @@ class Settings(BaseSettings):
     llm_base_url: str | None = None  # OpenAI 兼容端点：DeepSeek/Qwen/GLM/Kimi/OpenRouter/本地 vLLM 等
     llm_vision_model: str | None = None  # 图片分析专用视觉模型（如主模型无视觉，如 DeepSeek）；空则用主模型
     llm_embedding_model: str = "text-embedding-3-small"  # RAG 政策向量化模型（OpenAI 兼容 embeddings）
+    llm_timeout_s: float = 30.0
+    llm_max_retries: int = 2
+    llm_pii_redaction: bool = True
     rag_threshold: float = 0.72  # RAG 相似度阈值（按 embedding 模型调整：OpenAI 0.72；bge-m3 等本地模型通常 0.5-0.6）
     llm_embedding_base_url: str | None = None  # embedding 独立端点（如 DeepSeek 无 embedding，需配硅基流动/智谱/OpenAI）；留空 = 用 llm_base_url
     prompts_dir: Path = Path("data/prompts")  # system prompt 模板目录（adjudicate/image_analysis/extract_order/translate.md）
@@ -89,9 +94,25 @@ class Settings(BaseSettings):
     # --- 风险闸门阈值（硬闸门 G2-G4 与买家评分权重） ---
     gate_g2_a2z_count: int = 2  # 买家近 90 天 A2Z 次数 >= 此值 → 恶意嫌疑
     gate_g2_refund_rate: float = 0.30  # 买家 90 天退款率 > 此值 → 恶意嫌疑
+    gate_g2_cases_7d: int = 2  # 买家近 7 天售后/索赔次数 >= 此值 → 恶意嫌疑
     gate_g3_evidence_min: float = 0.4  # 证据充分度 < 此值 → G3 证据不足
     gate_g4_confidence_min: float = 0.6  # 裁决置信度 < 此值或无引用 → G4 政策模糊
     buyer_risk_weights: dict[str, float] = {"a2z": 0.6, "refund": 0.4}  # 买家评分内部分量权重
+
+    # --- 灰度放量与熔断（Shadow → Copilot → Canary → Full） ---
+    execution_mode: Literal["shadow", "copilot", "canary", "full"] = "full"
+    canary_max_amount: float = 30.0
+    canary_channels: list[str] = Field(default_factory=lambda: ["buyer_message", "return_request"])
+    misjudgment_circuit_breaker_rate: float = 0.01  # 最近人工覆盖率 > 1% 自动降级为 copilot
+    misjudgment_min_samples: int = 20
+    auto_reply_unmatched_email: bool = True  # 生产建议 false（或 shadow/copilot 模式自动抑制直发）
+
+    # --- 工作台鉴权、CORS 与双人审批 ---
+    auth_enabled: bool = False
+    auth_tokens: dict[str, dict[str, str]] = Field(default_factory=dict)
+    cors_origins: list[str] = Field(default_factory=list)
+    dual_approval_enabled: bool = False
+    dual_approval_threshold: float = 100.0
 
 
 @lru_cache

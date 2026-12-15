@@ -12,11 +12,13 @@ from asda_llm.client import (
     build_llm_client,
     sha256_cache_key,
 )
+from asda_llm.pii import redact_pii
 
 __all__ = [
     "LLMClient",
     "LLMError",
     "LLMOutputError",
     "build_llm_client",
+    "redact_pii",
     "sha256_cache_key",
 ]

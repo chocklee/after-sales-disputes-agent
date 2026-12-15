@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -23,12 +24,14 @@ from asda_connectors import (
     ImapEmailConnector,
     MailpitConnector,
     MemoryCursorStore,
+    MemoryLock,
     MockSpApiConnector,
     PollChannel,
     PollingScheduler,
+    PostgresAdvisoryLock,
 )
 from asda_core.config import get_settings
-from asda_core.logging import get_logger, kv
+from asda_core.logging import get_logger, kv, setup_logging
 from asda_core.templates import TemplateStore
 from asda_executors import Executor
 from asda_llm import build_llm_client
@@ -116,7 +119,7 @@ async def _ensure_policies(session_factory: Any, settings: Any) -> None:
         n = (await s.execute(select(func.count()).select_from(PolicyDocumentORM))).scalar()
     if n == 0:
         inserted = await _ingest(session_factory, load_policies_file(Path("data/fixtures/policies.json")), _EC(settings))
-        print(f"政策库为空，已自动入库 {inserted} 条政策（RAG 检索/政策原文依赖）")
+        logger.info(f"scheduler.policies_auto_ingested {kv(count=inserted)}")
 
 
 def build_channels(settings, ports, email_connector) -> list[PollChannel]:
@@ -145,6 +148,7 @@ def build_channels(settings, ports, email_connector) -> list[PollChannel]:
 
 async def main() -> int:
     settings = get_settings()
+    setup_logging(settings.log_level, log_format=settings.log_format)
     parser = argparse.ArgumentParser(description="售后纠纷 Agent 轮询调度器")
     parser.add_argument("--once", action="store_true", help="单轮跑完退出（cron 友好）；默认常驻循环")
     parser.add_argument("--no-email", action="store_true", help="跳过 IMAP 邮件通道（未起 mailpit 时用）")
@@ -153,10 +157,10 @@ async def main() -> int:
     ports = MockSpApiConnector(base_url=settings.mock_base_url)
     try:
         llm = build_llm_client(settings)
-        print(f"LLM: {settings.llm_provider} 客户端（已配置 key）")
+        logger.info(f"scheduler.llm_ready {kv(provider=settings.llm_provider)}")
     except Exception:  # noqa: BLE001
         llm = MinimalStubLLM()
-        print("LLM: 演示 stub（未配置 ASDA_LLM_API_KEY）")
+        logger.info("scheduler.llm_stub_mode reason=missing_api_key")
 
     engine = create_engine(settings.database_url)
     session_factory = create_session_factory(engine)
@@ -172,14 +176,17 @@ async def main() -> int:
     except Exception:  # noqa: BLE001
         pass
 
-    # 游标持久化：DB 可用用 poll_cursors 表，否则内存降级（重启从头拉）
+    # 游标持久化 + 分布式锁：DB 可用使用 PostgresAdvisoryLock，否则内存降级
+    dist_lock: Any
     try:
-        cursor_store = DbCursorStore(session_factory)
+        cursor_store: Any = DbCursorStore(session_factory)
         await cursor_store.get("__probe__")
-        print("游标: poll_cursors 表持久化（断点续拉）")
+        dist_lock = PostgresAdvisoryLock(session_factory)
+        logger.info("scheduler.persistence db=postgres lock=advisory")
     except Exception:  # noqa: BLE001
         cursor_store = MemoryCursorStore()
-        print("游标: 内存（DB 不可用，重启从头拉）")
+        dist_lock = MemoryLock()
+        logger.info("scheduler.persistence db=memory lock=memory")
 
     email_connector = None
     if not args.no_email:
@@ -195,11 +202,25 @@ async def main() -> int:
             email_connector = MailpitConnector(base_url=settings.mailpit_base_url)
 
     channels = build_channels(settings, ports, email_connector)
-    print(f"通道: {', '.join(f'{c.name}({c.interval_s}s,prio{c.priority})' for c in channels)}")
-    print(f"模式: {'单轮(--once)' if (args.once or settings.scheduler_once) else '常驻循环'}\n")
+    logger.info(
+        f"scheduler.start {kv(channels=','.join(c.name for c in channels), once=args.once or settings.scheduler_once)}"
+    )
 
-    scheduler = PollingScheduler(channels, handler=pipeline.run, cursor_store=cursor_store,
-                                 a2z_response_hours=settings.a2z_response_hours)
+    scheduler = PollingScheduler(
+        channels,
+        handler=pipeline.run,
+        cursor_store=cursor_store,
+        a2z_response_hours=settings.a2z_response_hours,
+        lock=dist_lock,
+    )
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, scheduler.request_stop)
+        except NotImplementedError:
+            signal.signal(sig, lambda _s, _f: scheduler.request_stop())
+
     try:
         await scheduler.run(once=args.once or settings.scheduler_once)
     finally:

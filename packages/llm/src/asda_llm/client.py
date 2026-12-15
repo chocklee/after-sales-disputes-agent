@@ -36,6 +36,7 @@ from asda_core.models import PolicyCitation, Verdict
 from openai import AsyncOpenAI
 
 from asda_llm.errors import LLMError, LLMOutputError
+from asda_llm.pii import redact_pii
 from asda_llm.prompts import PromptStore
 
 
@@ -67,13 +68,19 @@ class LLMClient:
     def __init__(self, settings: Settings, prompts: PromptStore | None = None) -> None:
         if not settings.llm_api_key:
             raise LLMError("ASDA_LLM_API_KEY 未配置：LLM 需要真实 API key（可在 .env 设置）")
+        self._pii_redaction = settings.llm_pii_redaction
         self._client = AsyncOpenAI(
             api_key=settings.llm_api_key,
             base_url=settings.llm_base_url or None,  # None = OpenAI 官方端点
+            timeout=settings.llm_timeout_s,
+            max_retries=settings.llm_max_retries,
         )
         self._model = settings.llm_model
         self._vision_model = settings.llm_vision_model or settings.llm_model
         self._prompts = prompts or PromptStore(Path(settings.prompts_dir))
+
+    def _safe_text(self, text: str) -> str:
+        return redact_pii(text) if self._pii_redaction else text
 
     # ---------- 裁决 ----------
 
@@ -90,7 +97,7 @@ class LLMClient:
     ) -> Verdict:
         user = {
             "店铺市场": marketplace,
-            "买家消息(英译)": buyer_message_en,
+            "买家消息(英译)": self._safe_text(buyer_message_en),
             "订单摘要": order_summary,
             "物流分析": logistics_summary,
             "图片分析": image_analyses,
@@ -148,7 +155,7 @@ class LLMClient:
         raw = await self._complete(
             [
                 {"role": "system", "content": self._prompts.render("translate", target_lang=target_lang)},
-                {"role": "user", "content": text},
+                {"role": "user", "content": self._safe_text(text)},
             ],
             temperature=0.2,
         )
@@ -158,14 +165,14 @@ class LLMClient:
 
     async def analyze_signals(self, text: str) -> dict[str, Any]:
         """正则未命中时的语义信号抽取（JSON 强约束）。"""
-        raw = await self._chat(self._prompts.get("signals"), text)
+        raw = await self._chat(self._prompts.get("signals"), self._safe_text(text))
         return self._parse_json(raw)
 
     # ---------- 政策检索 query 提炼 ----------
 
     async def extract_policy_query(self, buyer_message_en: str, category: str | None = None) -> dict[str, Any]:
         """从买家消息提炼 RAG 检索词（不直接用原文检索，召回更准）。"""
-        user = {"买家消息": buyer_message_en, "订单类目": category or "未知"}
+        user = {"买家消息": self._safe_text(buyer_message_en), "订单类目": category or "未知"}
         raw = await self._chat(self._prompts.get("policy_query"), json.dumps(user, ensure_ascii=False))
         return self._parse_json(raw)
 
@@ -181,7 +188,7 @@ class LLMClient:
 
     async def draft_email_reply(self, buyer_message_en: str, context: str = "") -> str:
         """订单无法定位时的邮件自动回复（文本输出）。"""
-        return (await self._chat(self._prompts.get("email_reply"), f"买家邮件：\n{buyer_message_en}\n\n背景：{context}")).strip()
+        return (await self._chat(self._prompts.get("email_reply"), f"买家邮件：\n{self._safe_text(buyer_message_en)}\n\n背景：{context}")).strip()
 
     # ---------- 实体抽取兜底 ----------
 

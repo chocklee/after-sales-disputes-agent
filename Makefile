@@ -92,3 +92,7 @@ ingest-policies:
 lint:
 	$(VENV)/ruff check packages apps tests scripts infra/mock
 	$(VENV)/mypy packages apps --ignore-missing-imports
+
+## 离线黄金集评测
+eval:
+	$(VENV)/python scripts/eval_runner.py

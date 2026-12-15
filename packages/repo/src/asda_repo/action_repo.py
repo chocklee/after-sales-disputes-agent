@@ -87,7 +87,7 @@ class ActionRepository:
             total = (
                 await session.execute(
                     select(func.coalesce(func.sum(ActionORM.amount), 0.0)).where(
-                        ActionORM.action_type == "refund",
+                        ActionORM.action_type.in_(("refund", "partial_refund")),
                         ActionORM.status.in_(("pending", "success")),
                         ActionORM.created_at >= start_of_day,
                     )

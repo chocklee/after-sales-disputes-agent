@@ -47,6 +47,7 @@ class RiskBand(StrEnum):
 
 class ActionType(StrEnum):
     REFUND = "refund"
+    PARTIAL_REFUND = "partial_refund"
     REPLACEMENT = "replacement"
     EMAIL = "email"
     A2Z_DEFENSE = "a2z_defense"
@@ -69,3 +70,4 @@ class EvidenceType(StrEnum):
     MESSAGE_TEXT = "message_text"
     ORDER_SNAPSHOT = "order_snapshot"
     SIGNAL_ANALYSIS = "signal_analysis"
+    BUYER_PROFILE = "buyer_profile"
