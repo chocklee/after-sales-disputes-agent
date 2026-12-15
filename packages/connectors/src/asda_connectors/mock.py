@@ -96,42 +96,90 @@ class MockSpApiConnector:
 
     # ---------- 执行（出站动作） ----------
 
-    async def refund(self, order_id: str, amount: float) -> dict[str, Any]:
-        async with httpx.AsyncClient() as client:
-            resp = await client.post(f"{self.base_url}/refunds", json={"order_id": order_id, "amount": amount}, timeout=10)
-            resp.raise_for_status()
-        return resp.json()
-
-    async def replacement(self, order_id: str, sku: str, quantity: int = 1) -> dict[str, Any]:
-        """无库存时 mock 返回 422 → 调用方捕获后转人工建议退款。"""
+    async def refund(self, order_id: str, amount: float, *, idempotency_key: str | None = None) -> dict[str, Any]:
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         async with httpx.AsyncClient() as client:
             resp = await client.post(
-                f"{self.base_url}/replacement",
-                json={"order_id": order_id, "sku": sku, "quantity": quantity},
+                f"{self.base_url}/refunds",
+                json={"order_id": order_id, "amount": amount},
+                headers=headers,
                 timeout=10,
             )
             resp.raise_for_status()
         return resp.json()
 
-    async def send_message(self, order_id: str, body: str) -> dict[str, Any]:
+    async def replacement(
+        self,
+        order_id: str,
+        sku: str,
+        quantity: int = 1,
+        *,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """无库存时 mock 返回 422 → 调用方捕获后转人工建议退款。"""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         async with httpx.AsyncClient() as client:
-            resp = await client.post(f"{self.base_url}/messaging", json={"order_id": order_id, "body": body}, timeout=10)
+            resp = await client.post(
+                f"{self.base_url}/replacement",
+                json={"order_id": order_id, "sku": sku, "quantity": quantity},
+                headers=headers,
+                timeout=10,
+            )
             resp.raise_for_status()
         return resp.json()
 
-    async def send_email(self, to: str, subject: str, body: str) -> dict[str, Any]:
+    async def send_message(
+        self,
+        order_id: str,
+        body: str,
+        *,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(
+                f"{self.base_url}/messaging",
+                json={"order_id": order_id, "body": body},
+                headers=headers,
+                timeout=10,
+            )
+            resp.raise_for_status()
+        return resp.json()
+
+    async def send_email(
+        self,
+        to: str,
+        subject: str,
+        body: str,
+        *,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
         """发送邮件（mock 记录；生产走邮件服务/Mailpit）。"""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         async with httpx.AsyncClient() as client:
-            resp = await client.post(f"{self.base_url}/emails", json={"to": to, "subject": subject, "body": body}, timeout=10)
+            resp = await client.post(
+                f"{self.base_url}/emails",
+                json={"to": to, "subject": subject, "body": body},
+                headers=headers,
+                timeout=10,
+            )
             resp.raise_for_status()
         return resp.json()
 
-    async def submit_a2z_defense(self, claim_id: str, content: str) -> dict[str, Any]:
+    async def submit_a2z_defense(
+        self,
+        claim_id: str,
+        content: str,
+        *,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
         """提交 A2Z 索赔辩护函（mock_server /a2z/defense）。"""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         async with httpx.AsyncClient() as client:
             resp = await client.post(
                 f"{self.base_url}/a2z/defense",
                 json={"claim_id": claim_id, "content": content},
+                headers=headers,
                 timeout=10,
             )
             resp.raise_for_status()

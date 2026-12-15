@@ -81,8 +81,30 @@ class Settings(BaseSettings):
     email_imap_password: str = ""
     email_imap_folder: str = "INBOX"
 
-    # --- 数据库 ---
+    # --- 数据库 & 连接池调优 ---
     database_url: str = "postgresql+asyncpg://asda:asda_dev@localhost:5432/asda"  # docker compose 默认
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_timeout_s: int = 30
+    db_pool_recycle_s: int = 1800
+
+    # --- 异步任务队列（Scheduler Producer / Worker 解耦） ---
+    queue_backend: Literal["inline", "memory", "redis"] = "inline"
+    redis_url: str = ""
+    redis_stream_key: str = "asda:events"
+    redis_consumer_group: str = "asda-workers"
+
+    # --- 生产外部连接器（Amazon SP-API / 承运商物流 / S3 附件存储） ---
+    sp_api_endpoint: str = "https://sellingpartnerapi-na.amazon.com"
+    sp_api_lwa_client_id: str = ""
+    sp_api_lwa_client_secret: str = ""
+    sp_api_lwa_refresh_token: str = ""
+    sp_api_marketplace_id: str = "ATVPDKIKX0DER"
+    carrier_api_base_url: str = ""
+    carrier_api_key: str = ""
+    s3_bucket: str = ""
+    s3_endpoint_url: str = ""
+    s3_region: str = "us-east-1"
 
     # --- 风控阈值（stores.config 可每店覆盖；此处为全局默认） ---
     auto_refund_limit: float = 100.0

@@ -41,12 +41,28 @@ def _split_sql(sql: str) -> list[str]:
     return [s.strip() for s in statements if s.strip()]
 
 
-def create_engine(database_url: str) -> AsyncEngine:
-    return create_async_engine(
-        database_url,
-        pool_pre_ping=True,
-        json_serializer=lambda obj: json.dumps(obj, default=_json_default),
-    )
+def create_engine(
+    database_url: str,
+    *,
+    pool_size: int = 10,
+    max_overflow: int = 20,
+    pool_timeout: int = 30,
+    pool_recycle: int = 1800,
+) -> AsyncEngine:
+    kwargs: dict[str, Any] = {
+        "pool_pre_ping": True,
+        "json_serializer": lambda obj: json.dumps(obj, default=_json_default),
+    }
+    if not database_url.startswith("sqlite"):
+        kwargs.update(
+            {
+                "pool_size": pool_size,
+                "max_overflow": max_overflow,
+                "pool_timeout": pool_timeout,
+                "pool_recycle": pool_recycle,
+            }
+        )
+    return create_async_engine(database_url, **kwargs)
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -87,6 +88,20 @@ class ActionResult:
     record: dict[str, Any] = field(default_factory=dict)
 
 
+async def _invoke_port(fn: Any, *args: Any, idempotency_key: str, **kwargs: Any) -> Any:
+    """调用下游渠道端口；若其签名接收 idempotency_key 或 **kwargs 则透传幂等键。"""
+    try:
+        sig = inspect.signature(fn)
+        accepts_key = "idempotency_key" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        accepts_key = False
+    if accepts_key:
+        return await fn(*args, idempotency_key=idempotency_key, **kwargs)
+    return await fn(*args, **kwargs)
+
+
 def idempotency_key(case_id: UUID, action_type: str, params: dict[str, Any]) -> str:
     """幂等键：case_id + action_type + 参数指纹（排序序列化保证稳定）。"""
     fingerprint = hashlib.sha256(
@@ -155,7 +170,7 @@ class Executor:
         last_error: str | None = None
         for attempt in range(1, self.max_attempts + 1):
             try:
-                result = await self._dispatch(case, action_type, params)
+                result = await self._dispatch(case, action_type, params, key=key)
                 await self.repo.mark(
                     record["id"], status="success", payload=result, attempt_count=attempt
                 )
@@ -181,8 +196,8 @@ class Executor:
 
     # ---------- 内部 ----------
 
-    async def _dispatch(self, case: Any, action_type: str, params: dict[str, Any]) -> dict[str, Any]:
-        """执行渠道动作 + 模板通知。"""
+    async def _dispatch(self, case: Any, action_type: str, params: dict[str, Any], *, key: str = "") -> dict[str, Any]:
+        """执行渠道动作 + 模板通知（将幂等键透传至支持的下游渠道接口）。"""
         order_number = str(params.get("order_number") or case.order_number or "")
         if not order_number:
             raise ValueError("no order_number for action dispatch")
@@ -191,8 +206,8 @@ class Executor:
             amount = float(params.get("amount") or 0.0)
             if amount <= 0:
                 raise ValueError(f"{action_type} requires amount > 0")
-            result = await self.ports.refund(order_number, amount)
-            await self._notify(order_number, "refund")
+            result = await _invoke_port(self.ports.refund, order_number, amount, idempotency_key=key)
+            await self._notify(order_number, "refund", idempotency_key=f"{key}:notify" if key else "")
             out: dict[str, Any] = {
                 "refund_id": result.get("refund_id"),
                 "amount": amount,
@@ -207,7 +222,7 @@ class Executor:
             content = str(params.get("content") or "").strip()
             if not claim_id or not content:
                 raise ValueError("a2z_defense requires claim_id and content")
-            result = await self.ports.submit_a2z_defense(claim_id, content)
+            result = await _invoke_port(self.ports.submit_a2z_defense, claim_id, content, idempotency_key=key)
             return {
                 "defense_id": result.get("defense_id"),
                 "claim_id": claim_id,
@@ -219,25 +234,34 @@ class Executor:
             sku = params.get("sku") or ""
             if not sku:
                 raise ValueError("replacement requires sku")
-            result = await self.ports.replacement(order_number, sku)
+            result = await _invoke_port(self.ports.replacement, order_number, sku, idempotency_key=key)
             tracking = result.get("new_tracking_number", "")
-            await self._notify(order_number, "replacement", tracking_number=tracking)
-            return {"replacement_id": result.get("replacement_id"), "tracking_number": tracking, "order_number": order_number}
+            await self._notify(order_number, "replacement", tracking_number=tracking, idempotency_key=f"{key}:notify" if key else "")
+            return {
+                "replacement_id": result.get("replacement_id"),
+                "tracking_number": tracking,
+                "order_number": order_number,
+            }
 
         if action_type == "reject":
-            await self._notify(order_number, "reject")
+            await self._notify(order_number, "reject", idempotency_key=f"{key}:notify" if key else "")
             return {"order_number": order_number}
 
         if action_type == "investigate":
-            await self._notify(order_number, "investigate")
+            await self._notify(order_number, "investigate", idempotency_key=f"{key}:notify" if key else "")
             return {"order_number": order_number}
 
         raise ValueError(f"unknown action_type: {action_type}")
 
-    async def _notify(self, order_number: str, template: str, **variables: str) -> None:
+    async def _notify(self, order_number: str, template: str, *, idempotency_key: str = "", **variables: str) -> None:
         if self.templates is None:
             return
         try:
-            await self.ports.send_message(order_number, self.templates.render(template, order_number=order_number, **variables))
+            await _invoke_port(
+                self.ports.send_message,
+                order_number,
+                self.templates.render(template, order_number=order_number, **variables),
+                idempotency_key=idempotency_key,
+            )
         except Exception:  # noqa: BLE001 —— 通知失败不阻断主动作（已成功），审计由 actions 记录
             pass

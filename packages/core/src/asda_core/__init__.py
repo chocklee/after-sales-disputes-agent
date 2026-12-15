@@ -11,6 +11,7 @@ from asda_core.enums import (
     Liability,
     RiskBand,
 )
+from asda_core.eval_feedback import build_bad_case_entry, export_bad_cases_to_jsonl
 from asda_core.logging import get_logger, kv, request_id_var, setup_logging
 from asda_core.metrics import metrics
 from asda_core.models import Case, EvidenceItem, PolicyCitation, Verdict
@@ -50,9 +51,11 @@ __all__ = [
     "TokenBudgetExceededError",
     "Verdict",
     "audit_log",
+    "build_bad_case_entry",
     "build_trace_callbacks",
     "can_transition",
     "detect_prompt_injection",
+    "export_bad_cases_to_jsonl",
     "get_logger",
     "get_settings",
     "guard_prompt",

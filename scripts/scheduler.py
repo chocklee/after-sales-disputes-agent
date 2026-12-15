@@ -29,6 +29,7 @@ from asda_connectors import (
     PollChannel,
     PollingScheduler,
     PostgresAdvisoryLock,
+    create_task_queue,
 )
 from asda_core.config import get_settings
 from asda_core.logging import get_logger, kv, setup_logging
@@ -162,7 +163,13 @@ async def main() -> int:
         llm = MinimalStubLLM()
         logger.info("scheduler.llm_stub_mode reason=missing_api_key")
 
-    engine = create_engine(settings.database_url)
+    engine = create_engine(
+        settings.database_url,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout_s,
+        pool_recycle=settings.db_pool_recycle_s,
+    )
     session_factory = create_session_factory(engine)
     repo = CaseRepository(session_factory)
     rag = PolicyRetriever(session_factory, EmbeddingClient(settings), threshold=settings.rag_threshold)
@@ -206,12 +213,24 @@ async def main() -> int:
         f"scheduler.start {kv(channels=','.join(c.name for c in channels), once=args.once or settings.scheduler_once)}"
     )
 
+    task_queue = (
+        create_task_queue(
+            settings.queue_backend,
+            redis_url=settings.redis_url,
+            stream_key=settings.redis_stream_key,
+            group=settings.redis_consumer_group,
+        )
+        if settings.queue_backend != "inline"
+        else None
+    )
+
     scheduler = PollingScheduler(
         channels,
         handler=pipeline.run,
         cursor_store=cursor_store,
         a2z_response_hours=settings.a2z_response_hours,
         lock=dist_lock,
+        task_queue=task_queue,
     )
 
     loop = asyncio.get_running_loop()
@@ -224,6 +243,8 @@ async def main() -> int:
     try:
         await scheduler.run(once=args.once or settings.scheduler_once)
     finally:
+        if task_queue is not None:
+            await task_queue.close()
         if email_connector is not None:
             try:
                 await email_connector.close()

@@ -19,6 +19,7 @@ from typing import Any, Protocol
 from asda_core.logging import get_logger, kv
 
 from asda_connectors.lock import DistributedLock
+from asda_connectors.queue import TaskQueue
 
 logger = get_logger("asda.scheduler")
 
@@ -80,12 +81,14 @@ class PollingScheduler:
         cursor_store: CursorStore | None = None,
         a2z_response_hours: int = 72,
         lock: DistributedLock | None = None,
+        task_queue: TaskQueue | None = None,
     ) -> None:
         self.channels = {c.name: c for c in channels}
         self.handler = handler
         self.cursor_store = cursor_store or MemoryCursorStore()
         self.a2z_response_hours = a2z_response_hours
         self.lock = lock
+        self.task_queue = task_queue
         self._stop_event = asyncio.Event()
 
     # ---------- 公开 API ----------
@@ -153,7 +156,10 @@ class PollingScheduler:
                 if ch.name == "claims":
                     self._log_claim_deadline(ev)
                 try:
-                    await self.handler(ev)
+                    if self.task_queue is not None:
+                        await self.task_queue.enqueue(ev)
+                    else:
+                        await self.handler(ev)
                     ok += 1
                     if ch.ack_fn is not None and event_id:
                         await ch.ack_fn(event_id)

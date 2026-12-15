@@ -165,7 +165,13 @@ def create_app(
 def create_default_app() -> FastAPI:
     """本地/生产启动：真实依赖（DB + mock connector；mock 服务器需 make mock）。"""
     settings = get_settings()
-    engine = create_engine(settings.database_url)
+    engine = create_engine(
+        settings.database_url,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout_s,
+        pool_recycle=settings.db_pool_recycle_s,
+    )
     session_factory = create_session_factory(engine)
 
     from asda_connectors import MockSpApiConnector
