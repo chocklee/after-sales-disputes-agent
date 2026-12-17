@@ -140,6 +140,7 @@ class Settings(BaseSettings):
     # --- 工作台鉴权、限流、CORS 与双人审批 ---
     auth_enabled: bool = False
     auth_tokens: dict[str, dict[str, str]] = Field(default_factory=dict)
+    auth_users: dict[str, dict[str, str]] = Field(default_factory=dict)
     auth_jwt_secret: str = ""
     auth_jwt_issuer: str = ""
     auth_jwt_audience: str = ""

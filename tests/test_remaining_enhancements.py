@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -22,6 +23,7 @@ from asda_connectors import (
 from asda_core.eval_feedback import export_bad_cases_to_jsonl
 from asda_executors import Executor, MemoryActionRepository
 from asda_repo.db import create_engine
+from fastapi.testclient import TestClient
 
 
 def test_bad_case_feedback_export_dedup_and_pii_redaction(tmp_path: Path) -> None:
@@ -226,3 +228,127 @@ def test_db_pool_tuning_parameters(monkeypatch) -> None:
     monkeypatch.setattr("asda_repo.db.create_async_engine", fake_create)
     create_engine("sqlite+aiosqlite:///:memory:")
     assert "pool_size" not in captured["kwargs"]
+
+
+def test_demo_workbench_auth_rbac_and_store_isolation() -> None:
+    root = Path(__file__).resolve().parents[1]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from scripts.run_demo_workbench import build_demo_app
+
+    client = TestClient(build_demo_app())
+
+    cfg = client.get("/api/v1/auth/config")
+    assert cfg.status_code == 200
+    cfg_data = cfg.json()
+    assert cfg_data["auth_enabled"] is True
+    assert cfg_data["dual_approval_enabled"] is True
+    assert len(cfg_data["demo_accounts"]) == 4
+
+    assert client.get("/api/v1/cases").status_code == 401
+    assert client.post("/api/v1/auth/login", json={"username": "us_agent", "password": "wrong"}).status_code == 401
+
+    def _login(username: str, password: str) -> dict[str, str]:
+        resp = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+        assert resp.status_code == 200
+        token = resp.json()["access_token"]
+        return {"Authorization": f"Bearer {token}"}
+
+    agent_hdr = _login("us_agent", "agent123")
+    me = client.get("/api/v1/auth/me", headers=agent_hdr)
+    assert me.status_code == 200
+    assert me.json()["user_id"] == "us_agent"
+    assert me.json()["role"] == "agent"
+    assert me.json()["store_id"] == "us-main"
+
+    agent_cases = client.get("/api/v1/cases", headers=agent_hdr).json()["cases"]
+    assert len(agent_cases) == 4
+    assert {c["store_id"] for c in agent_cases} == {"us-main"}
+
+    agent_weekly = client.get("/api/v1/reports/weekly?format=json", headers=agent_hdr)
+    assert agent_weekly.status_code == 200
+    assert agent_weekly.json()["report"]["total_cases"] == 4
+
+    viewer_hdr = _login("viewer", "viewer123")
+    viewer_cases = client.get("/api/v1/cases", headers=viewer_hdr).json()["cases"]
+    assert len(viewer_cases) == 6
+
+    case_0001 = next(c for c in agent_cases if c["case_no"] == "CASE-202612-0001")
+    viewer_rev = client.post(
+        f"/api/v1/cases/{case_0001['id']}/review",
+        headers=viewer_hdr,
+        json={"decision": "confirmed", "reviewer": "viewer"},
+    )
+    assert viewer_rev.status_code == 403
+
+    first_rev = client.post(
+        f"/api/v1/cases/{case_0001['id']}/review",
+        headers=agent_hdr,
+        json={"decision": "confirmed", "reviewer": "us_agent"},
+    )
+    assert first_rev.status_code == 200
+    assert first_rev.json()["status"] == "pending_second_approval"
+
+    super_hdr = _login("us_supervisor", "super123")
+    second_rev = client.post(
+        f"/api/v1/cases/{case_0001['id']}/review",
+        headers=super_hdr,
+        json={"decision": "confirmed", "reviewer": "us_supervisor"},
+    )
+    assert second_rev.status_code == 200
+    second_data = second_rev.json()
+    assert second_data["case"]["status"] == "closed"
+    assert second_data["executed"]["status"] == "success"
+
+
+def test_case_attachment_image_endpoint_auth_and_isolation() -> None:
+    root = Path(__file__).resolve().parents[1]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from asda_core.enums import EvidenceType
+
+    from scripts.run_demo_workbench import build_demo_app
+
+    app = build_demo_app()
+    cases = asyncio.run(app.state.repo.list(limit=10))
+    target = cases[0]
+    target.add_evidence(
+        EvidenceType.IMAGE_ANALYSIS,
+        {
+            "image_ref": "s3://mock-bucket/images/cracked_case_01.jpg",
+            "has_damage": True,
+            "confidence": 0.92,
+            "summary_en": "Visible crack on corner.",
+        },
+    )
+
+    client = TestClient(app)
+    valid_uri = "s3://mock-bucket/images/cracked_case_01.jpg"
+    assert client.get(f"/api/v1/cases/{target.id}/attachment", params={"uri": valid_uri}).status_code == 401
+
+    login = client.post("/api/v1/auth/login", json={"username": "admin", "password": "admin123"})
+    assert login.status_code == 200
+    hdr = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    ok_resp = client.get(
+        f"/api/v1/cases/{target.id}/attachment",
+        params={"uri": valid_uri},
+        headers=hdr,
+    )
+    assert ok_resp.status_code == 200
+    assert ok_resp.headers["content-type"].startswith("image/jpeg")
+    assert len(ok_resp.content) > 100
+
+    unreferenced = client.get(
+        f"/api/v1/cases/{target.id}/attachment",
+        params={"uri": "s3://mock-bucket/images/earbuds_damaged.jpg"},
+        headers=hdr,
+    )
+    assert unreferenced.status_code == 404
+
+    traversal = client.get(
+        f"/api/v1/cases/{target.id}/attachment",
+        params={"uri": "s3://mock-bucket/../../etc/passwd"},
+        headers=hdr,
+    )
+    assert traversal.status_code == 404

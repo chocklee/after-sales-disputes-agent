@@ -3,77 +3,170 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ASDA 售后工作台</title>
+  <title>ASDA 跨境售后工作台</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <aside class="sidebar">
-    <header class="brand">
-      <div class="brand-title">ASDA 售后工作台</div>
-      <div class="brand-sub">跨境售后纠纷 Agent</div>
-    </header>
-
-    <div class="filters">
-      <div class="filter-group">
-        <label>状态</label>
-        <select id="filter-status">
-          <option value="">全部</option>
-          <option value="awaiting_human">待人工复核</option>
-          <option value="closed">已关闭</option>
-          <option value="escalated">异常升级</option>
-          <option value="open">处理中</option>
-        </select>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <div class="brand-logo" aria-hidden="true">AS</div>
+      <div>
+        <div class="brand-title">ASDA 跨境售后工作台</div>
+        <div class="brand-sub">证据驱动 · 三层判责 · 硬闸门人工复核</div>
       </div>
-      <div class="filter-group">
-        <label>风险档位</label>
-        <select id="filter-band">
-          <option value="">全部</option>
-          <option value="green">绿 · 自动</option>
-          <option value="yellow">黄 · 确认</option>
-          <option value="red">红 · 人工</option>
-        </select>
-      </div>
-      <div class="filter-group">
-        <label>渠道</label>
-        <select id="filter-channel">
-          <option value="">全部</option>
-          <option value="buyer_message">站内信</option>
-          <option value="email">邮件</option>
-          <option value="return_request">退货申请</option>
-          <option value="a2z_claim">A-to-Z 索赔</option>
-        </select>
-      </div>
-      <div class="filter-group">
-        <label>平台</label>
-        <select id="filter-platform">
-          <option value="">全部</option>
-          <option value="amazon">Amazon</option>
-          <option value="ebay">eBay</option>
-          <option value="shopee">Shopee</option>
-          <option value="aliexpress">AliExpress</option>
-          <option value="temu">Temu</option>
-          <option value="wish">Wish</option>
-          <option value="tiktok">TikTok Shop</option>
-          <option value="other">独立站/其他</option>
-        </select>
-      </div>
-      <button id="btn-refresh" class="btn">刷新</button>
+      <span id="conn-pill" class="conn-pill">在线就绪</span>
     </div>
 
-    <div class="list-head">
-      <span id="list-count">—</span>
-      <span class="muted">个案件</span>
+    <div class="kpi-bar" role="group" aria-label="快捷状态筛选">
+      <button type="button" class="kpi-pill active" data-kpi="all">
+        <span class="kpi-label">全部案件</span>
+        <strong id="kpi-all" class="kpi-value">0</strong>
+      </button>
+      <button type="button" class="kpi-pill kpi-warn" data-kpi="awaiting_human">
+        <span class="kpi-label">待人工复核</span>
+        <strong id="kpi-pending" class="kpi-value">0</strong>
+      </button>
+      <button type="button" class="kpi-pill kpi-red" data-kpi="red">
+        <span class="kpi-label">高危红档</span>
+        <strong id="kpi-red" class="kpi-value">0</strong>
+      </button>
+      <button type="button" class="kpi-pill kpi-ok" data-kpi="closed">
+        <span class="kpi-label">已关闭</span>
+        <strong id="kpi-closed" class="kpi-value">0</strong>
+      </button>
     </div>
-    <div id="case-list" class="case-list"></div>
-  </aside>
 
-  <main class="detail">
-    <div id="detail-empty" class="empty">
-      <div class="empty-title">选择左侧案件查看详情</div>
-      <div class="empty-sub muted">支持人工复核：确认 / 修改 / 拒绝</div>
+    <div class="topbar-actions">
+      <div id="user-chip" class="user-chip hidden"></div>
+      <button type="button" id="btn-login-open" class="btn btn-soft hidden">登录</button>
+      <button type="button" id="btn-weekly-report" class="btn btn-soft">运营周报</button>
+      <button type="button" id="btn-refresh" class="btn btn-primary">刷新数据</button>
     </div>
-    <div id="detail-body" class="detail-body hidden"></div>
-  </main>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="filters">
+        <div class="search-wrap">
+          <input
+            id="filter-search"
+            type="search"
+            placeholder="搜索案号 / 订单号 / 原因 / 关键词..."
+            autocomplete="off"
+          >
+        </div>
+        <div class="filter-grid">
+          <div class="filter-cell">
+            <label for="filter-status">状态</label>
+            <select id="filter-status">
+              <option value="">全部状态</option>
+              <option value="awaiting_human">待人工复核</option>
+              <option value="escalated">异常升级</option>
+              <option value="closed">已关闭</option>
+              <option value="open">处理中</option>
+            </select>
+          </div>
+          <div class="filter-cell">
+            <label for="filter-band">风险档</label>
+            <select id="filter-band">
+              <option value="">全部风险</option>
+              <option value="red">红 · 强制人工</option>
+              <option value="yellow">黄 · 确认执行</option>
+              <option value="green">绿 · 自动闭环</option>
+            </select>
+          </div>
+          <div class="filter-cell">
+            <label for="filter-channel">渠道</label>
+            <select id="filter-channel">
+              <option value="">全部渠道</option>
+              <option value="buyer_message">站内信</option>
+              <option value="email">邮件</option>
+              <option value="return_request">退货申请</option>
+              <option value="a2z_claim">A-to-Z 索赔</option>
+            </select>
+          </div>
+          <div class="filter-cell">
+            <label for="filter-platform">平台</label>
+            <select id="filter-platform">
+              <option value="">全部平台</option>
+              <option value="amazon">Amazon</option>
+              <option value="ebay">eBay</option>
+              <option value="shopee">Shopee</option>
+              <option value="aliexpress">AliExpress</option>
+              <option value="temu">Temu</option>
+              <option value="tiktok">TikTok Shop</option>
+              <option value="other">独立站/其他</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="list-head">
+        <span>待办与历史列表</span>
+        <span>共 <strong id="list-count">0</strong> 个案件</span>
+      </div>
+      <div id="case-list" class="case-list"></div>
+    </aside>
+
+    <main class="detail">
+      <div id="detail-empty" class="empty">
+        <div class="empty-icon" aria-hidden="true">📋</div>
+        <div class="empty-title">请从左侧选择案件</div>
+        <div class="empty-sub muted">顶部显示 AI 判定、硬闸门风险提示与复核操作；下方按标签清晰浏览证据链与模型轨迹</div>
+      </div>
+      <div id="detail-body" class="detail-body hidden"></div>
+    </main>
+  </div>
+
+  <!-- 运营周报抽屉弹窗 -->
+  <div id="report-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="report-title">
+    <div id="report-backdrop" class="modal-backdrop"></div>
+    <div class="modal-panel">
+      <div class="modal-head">
+        <div>
+          <h2 id="report-title">每周退货与售后运营周报</h2>
+          <p id="report-range" class="muted">汇总近 7 天案件趋势、拦截分布与退款金额</p>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="btn-export-csv" class="btn btn-soft">导出 CSV</button>
+          <button type="button" id="btn-close-report" class="btn">关闭</button>
+        </div>
+      </div>
+      <div id="report-content" class="modal-body">
+        <div class="muted">加载周报中...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 工作台登录与演示角色切换弹窗 -->
+  <div id="login-modal" class="modal modal-center hidden" role="dialog" aria-modal="true" aria-labelledby="login-title">
+    <div id="login-backdrop" class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="login-title">工作台账号登录</h2>
+          <p class="muted">JWT 鉴权 · RBAC 角色权限 · 多店铺隔离</p>
+        </div>
+        <button type="button" id="btn-login-close" class="btn">关闭</button>
+      </div>
+      <form id="login-form" class="login-form">
+        <div class="form-field">
+          <label for="login-username">账号</label>
+          <input id="login-username" type="text" placeholder="请输入用户名（如 admin / us_agent）" autocomplete="username" required>
+        </div>
+        <div class="form-field">
+          <label for="login-password">密码</label>
+          <input id="login-password" type="password" placeholder="请输入密码" autocomplete="current-password" required>
+        </div>
+        <div id="login-error" class="login-error hidden"></div>
+        <button type="submit" id="btn-login-submit" class="btn btn-primary" style="width:100%">登录工作台</button>
+      </form>
+      <div id="demo-accounts-wrap" class="demo-accounts-wrap hidden">
+        <div class="demo-accounts-title">演示环境快捷角色切换（点击一键填充并登录）</div>
+        <div id="demo-accounts" class="demo-accounts"></div>
+      </div>
+    </div>
+  </div>
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/app.js"></script>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import mimetypes
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 from uuid import UUID
@@ -10,7 +11,7 @@ from asda_core import audit_log
 from asda_core.config import get_settings
 from asda_core.enums import CaseStatus
 from asda_pipeline import build_a2z_defense_letter
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from asda_api.auth import CurrentUser, OperatorUser, enforce_store_access
@@ -84,6 +85,54 @@ async def get_case(
         raise HTTPException(status_code=404, detail="Case not found")
     enforce_store_access(user, case.store_id)
     return case.model_dump(mode="json")
+
+
+def _case_has_attachment_uri(case: Any, uri: str) -> bool:
+    for ev in getattr(case, "evidence", None) or []:
+        payload = getattr(ev, "payload", None)
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("image_ref") == uri:
+            return True
+        attachments = payload.get("attachments")
+        if isinstance(attachments, list):
+            for att in attachments:
+                if isinstance(att, dict) and any(att.get(k) == uri for k in ("uri", "ref", "url")):
+                    return True
+    return False
+
+
+@router.get("/{case_id}/attachment")
+async def get_case_attachment(
+    case_id: UUID,
+    request: Request,
+    user: CurrentUser,
+    uri: str = Query(..., min_length=1),
+) -> Response:
+    """代理读取当前工单证据链引用的图片/附件（需认证且校验证据归属）。"""
+    repo = request.app.state.repo
+    case = await repo.get(case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    enforce_store_access(user, case.store_id)
+
+    if not _case_has_attachment_uri(case, uri):
+        raise HTTPException(status_code=404, detail="Attachment not referenced by case")
+
+    ports = getattr(request.app.state, "ports", None)
+    if ports is None or not hasattr(ports, "get_attachment"):
+        raise HTTPException(status_code=404, detail="Attachment store unavailable")
+
+    raw = await ports.get_attachment(uri)
+    if raw is None:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+
+    media_type, _ = mimetypes.guess_type(uri)
+    return Response(
+        content=raw,
+        media_type=media_type or "application/octet-stream",
+        headers={"Cache-Control": "private, max-age=300"},
+    )
 
 
 @router.get("/{case_id}/handoff")

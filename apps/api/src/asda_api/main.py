@@ -119,9 +119,11 @@ def create_app(
         executor = Executor(ports=ports, action_repo=ActionRepository(session_factory), templates=templates)
     app.state.executor = executor
 
+    from asda_api.routes.auth import router as auth_router
     from asda_api.routes.cases import router as cases_router
     from asda_api.routes.reports import router as reports_router
 
+    app.include_router(auth_router)
     app.include_router(cases_router)
     app.include_router(reports_router)
 
