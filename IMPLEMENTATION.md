@@ -78,34 +78,40 @@
 after-sales-disputes-agent/
 ├── DESIGN.md
 ├── IMPLEMENTATION.md              # 本文档
-├── pyproject.toml                # uv workspace（Python monorepo 管理）
+├── TECH_STACK.md
+├── pyproject.toml                 # uv workspace（Python monorepo 管理，10 个包）
+├── Dockerfile                     # 多阶段生产容器镜像（非 root 运行）
 ├── apps/
-│   ├── api/                       # REST API + 人工工作台后端
-│   │   └── app/routes/            # cases, reviews, reports, stores
-│   ├── worker/                    # 队列消费者，运行 LangGraph 流水线
-│   ├── connectors/                # 各渠道接入
-│   │   ├── email-imap/            # 邮件轮询（含附件下载）
-│   │   ├── amazon-sp/             # SP-API：订单/退货/消息/退款
-│   │   └── webhook/               # 平台 webhook 端点
-│   ├── scheduler/                 # cron：轮询触发、索赔时限扫描、周报
-│   └── web/                       # 人工工作台（React，可选 MVP 用 API + 简单页面）
+│   └── api/                       # REST API + 人工工作台后端与静态前端
+│       ├── src/asda_api/
+│       │   ├── auth.py            # JWT / Static Token 鉴权、4 角色 RBAC 与店铺隔离
+│       │   ├── main.py            # FastAPI 应用工厂、CORS、RPM 限流、/healthz /readyz /metrics
+│       │   └── routes/            # auth, cases (+review/a2z-defense/attachment), reports
+│       └── static/                # 重构后的三栏工作台前端（index.html / style.css / app.js）
 ├── packages/
-│   ├── core/                      # Case 模型、状态机、枚举、错误类型
-│   ├── rules/                     # 确定性规则引擎（决策表）
-│   ├── adjudication/              # LLM 裁决器、图片分析、实体抽取
-│   ├── rag/                       # 政策库 chunk/embedding/检索
-│   ├── logistics/                 # 物流聚合适配器（17TRACK/AfterShip）
-│   ├── risk/                      # 风险评分 + 硬闸门
-│   ├── executors/                 # 退款/补发/邮件/申诉/拒绝
-│   ├── reporting/                 # 周报聚合
-│   └── llm/                       # LLM 客户端封装：调用、重试、缓存、成本统计
+│   ├── core/                      # Case 模型、状态机、枚举、配置、安全护栏、指标、评估反馈
+│   ├── rules/                     # 物流异常分析 + 确定性决策表 R1-R7
+│   ├── risk/                      # 风险评分 + 硬闸门 G1-G5
+│   ├── llm/                       # LangChain(默认)/OpenAI 客户端 + 备用模型降级链 + PromptStore
+│   ├── connectors/                # Mock/SP-API/物流/S3/Mailpit/IMAP + PollingScheduler + 队列 Worker
+│   ├── rag/                       # 政策知识库 chunk/embedding/pgvector 检索与运营校验
+│   ├── repo/                      # SQLAlchemy async 仓储（Case/证据/动作/审计/游标/周报快照）
+│   ├── executors/                 # 退款/部分退款/补发/发信/A2Z 申诉执行器（幂等键 + 重试）
+│   └── pipeline/                  # LangGraph 裁决流水线（含灰度模式与误判熔断）
 ├── data/
-│   ├── policies/                  # 政策原文（分站点/类目/版本）+ 入库脚本
-│   └── eval/                      # 评估集（脱敏真实案例 jsonl）
-└── infra/
-    ├── docker-compose.yml
-    ├── db/migrations/             # SQL 迁移（按序编号）
-    └── k8s/                       # 生产清单（可选）
+│   ├── fixtures/                  # 合成测试数据 + 4 张真实举证图
+│   ├── policies/                  # 政策原文、模板、覆盖率基准与数据源清单
+│   ├── prompts/                   # 外部化 Prompt 模板
+│   └── eval/                      # 评估集（seed_cases.jsonl）
+├── scripts/                       # demo / run_live_workbench / run_demo_workbench / worker / scheduler / weekly_report / eval_runner / export_bad_cases / backup_db.sh
+├── infra/
+│   ├── docker-compose.yml         # Postgres(pgvector) / Redis / Mailpit
+│   ├── mock/                      # Mock SP-API + 邮件注入脚本
+│   └── db/migrations/             # SQL 迁移（含 poll_cursors、weekly_report_snapshots）
+├── deploy/
+│   ├── k8s/                       # Kubernetes deployment / ingress / hpa 生产模板
+│   └── monitoring/                # Prometheus alerts + Grafana dashboard 模板
+└── tests/                         # pytest 回归套件（177 个用例）
 ```
 
 ---
@@ -633,77 +639,75 @@ band = "green" if risk < 0.35 else "yellow" if risk < 0.65 else "red"
 }
 ```
 
-**工作台 API**（人工操作只经过这里）：
+**工作台 API**（人工操作经过统一鉴权、店铺隔离与角色检查）：
 
 | 端点 | 说明 |
 |---|---|
-| `POST /api/v1/cases/:id/review` | body: `{decision: confirmed|modified|rejected, action?, note?}`。confirmed → 按建议执行；modified → 执行修改后动作；rejected → 关闭 case 记录原因 |
-| `POST /api/v1/cases/:id/send-draft` | 人工改完草稿后发送 |
-| `POST /api/v1/cases/:id/reopen` | 买家再次来信时 reopen（合并到原 case，见 6.9 去重） |
+| `POST /api/v1/auth/login` / `GET /api/v1/auth/me` / `GET /api/v1/auth/config` | 账密登录签发 HS256 JWT、当前用户会话及认证/双审配置发现 |
+| `POST /api/v1/cases/:id/review` | body: `{decision: confirmed\|modified\|rejected, action?, amount?, note?}`。`agent`/`supervisor`/`admin` 可提交；高额退款（默认 `≥ $100` 且开启双审）首次提交进入 `pending_second_approval`，由另一名 `supervisor`/`admin` 二审确认后执行 |
+| `POST /api/v1/cases/:id/a2z-defense` | 生成（`dry_run=true`）或提交（`dry_run=false`）A-to-Z 索赔抗辩函并记录审计日志 |
+| `GET /api/v1/cases/:id/attachment?uri=...` | 校验店铺隔离及案件证据归属后，安全代理返回买家举证图片字节流 |
 
-每次 review 落 `human_reviews` 表 → 学习闭环消费。
+每次 review 落 `human_reviews` 表，并支持通过 `scripts/export_bad_cases.py` 自动去重脱敏导出 → 学习闭环消费。
 
 ### 6.8 报表（weekly report）
 
-**✅ 已实现**：`packages/repo/src/asda_repo/reports.py` + `scripts/weekly_report.py`（可挂 cron 每周一）：
+**✅ 已实现**：`packages/repo/src/asda_repo/reports.py` + `scripts/weekly_report.py` + `apps/api/src/asda_api/routes/reports.py`：
 
-- 聚合口径：周 = 周一 00:00 ~ 周日 23:59:59（UTC，按 `cases.created_at`）
+- 聚合口径：周 = 周一 00:00 ~ 周日 23:59:59（UTC，按 `cases.created_at`，接口按用户 `store_id` 过滤）
 - 维度：issue_type（原因） / liability（责任方） / channel（渠道） / status（处理状态）+ 各自占比
 - 环比：上周案件总量 + 各原因增减（`issue_delta`）
 - 退款金额：`actions` 表 `action_type='refund' AND status='success'` 求和（自动 + 人工确认都算）
-- 输出：`render_markdown()` / `render_csv()` → `data/reports/weekly-<start>-<end>.md/.csv`（目录已 gitignore）
+- 输出：`render_markdown()` / `render_csv()` → `data/reports/weekly-<start>-<end>.md/.csv`；同时工作台提供 `GET /api/v1/reports/weekly`（JSON/CSV）与 `GET /api/v1/reports/weekly/history`（持久化到 `weekly_report_snapshots`）及前端周报抽屉与 CSV 导出。
 
 ```bash
 .venv/bin/python scripts/weekly_report.py              # 本周
 .venv/bin/python scripts/weekly_report.py --week 2025-07-27   # 指定周（周日日期）
 ```
 
-**⏳ 待扩展**：设计中的 `weekly_reports` 表落库 + 查询 API + 异常 SKU 预警（破损率 >5% / 环比 >50% 置顶推送）暂未实现（见 §4.5 规划表说明）。
+**⏳ 待扩展**：SKU 维度高破损率主动预警推送（破损率 >5% / 环比 >50% 置顶推送）可在此基础上进一步扩展。
 
 ### 6.9 学习闭环与去重
 
-- **case 去重/合并**：同一 `order_id + issue_type` 新事件 → 并入 open 的 case（防止同一订单被处理两次）
-- **反馈回灌**（每周离线任务）：
-  1. `human_reviews.modified/rejected` → 差异分析 → 生成新规则候选（人工审核后进决策表）
-  2. 新增样本进 `data/eval/` 评估集
-- **漏判审计**：每周抽样 5% 的 green case，由规则 + LLM 复核标注"应转人工"比例（漏判率），超阈值（默认 1%）→ 触发规则收紧 + 告警
+- **case 去重/合并**：同一 `order_id + issue_type` 新事件 → 幂等去重与终态短路
+- **反馈回灌**（✅ 已实现 `scripts/export_bad_cases.py`）：`human_reviews` 修改/拒绝样本自动脱敏去重导出为 JSONL，并纳入 `scripts/eval_runner.py` 黄金评估回归
+- **漏判熔断**：流水线支持按最近人工覆盖率超过阈值（默认 `1%`）自动从全自动降级为 `copilot` 建议模式
 
 ---
 
 ## 7. API 设计（REST）
 
-Base path：`/api/v1`。认证：内部服务 mTLS / 服务令牌；人工端 JWT。
+Base path：`/api/v1`（健康/监控探针在根路径）。认证：HS256 JWT / 静态 Bearer Token，支持 4 角色 RBAC（`viewer`/`agent`/`supervisor`/`admin`）与 `store_id` 多店铺隔离。
 
-### 7.1 Case 生命周期
-
-```
-POST   /cases                     # connector 内部调用：创建 case（幂等：store+channel+ref）
-GET    /cases                     # 列表：?status=&risk_band=&channel=&store_id=&q=
-GET    /cases/:id                 # 详情（含证据链、消息、动作）
-GET    /cases/:id/handoff         # 交接包
-POST   /cases/:id/review          # 人工复核（见 6.7）
-POST   /cases/:id/reopen
-POST   /cases/:id/retry           # 重试失败动作（人工触发）
-```
-
-### 7.2 运营
+### 7.1 认证与 Case 生命周期
 
 ```
-GET    /reports/weekly?store_id=&week=
-GET    /stores
-POST   /stores                     # 新店铺接入（配置 marketplace/阈值/凭据引用）
-GET    /healthz                    # 健康检查（DB/Redis/队列深度）
+GET    /api/v1/auth/config        # 认证开关、双人审批阈值与演示账号清单
+POST   /api/v1/auth/login         # 账密登录签发 HS256 JWT
+GET    /api/v1/auth/me            # 当前登录主体信息
+GET    /api/v1/cases              # 列表：?status=&risk_band=&channel=&platform=&store_id=&limit=
+GET    /api/v1/cases/:id          # 详情（含证据链、判定、交接包）
+GET    /api/v1/cases/:id/handoff  # 交接包
+GET    /api/v1/cases/:id/attachment?uri=  # 带归属校验的举证图片/附件代理
+POST   /api/v1/cases/:id/review   # 人工复核（支持高额双主管二审）
+POST   /api/v1/cases/:id/a2z-defense      # A-to-Z 抗辩函草稿生成与提交
 ```
 
-### 7.3 内部事件（队列消息，非 HTTP）
+### 7.2 运营与可观测探针
 
 ```
-# 每个 q:* 对应一个 arq 任务函数（job），重试/延迟/死信由 arq 配置（max_tries=5）
-q:ingest    { event }                          → worker: normalize
-q:evidence  { caseId }                         → worker: collect evidence
-q:judge     { caseId }                         → worker: adjudicate + risk
-q:execute   { caseId, actions[] }              → worker: executors
-q:notify    { caseId, emailPayload }           → worker: email sender
+GET    /api/v1/reports/weekly?store_id=&week=&format=json|csv
+GET    /api/v1/reports/weekly/history     # 历史周报快照查询
+GET    /healthz                           # 存活探针
+GET    /readyz                            # 就绪探针（校验 Postgres 连接池）
+GET    /metrics                           # Prometheus 指标暴露
+```
+
+### 7.3 异步队列解耦（Scheduler Producer / Worker Consumer）
+
+```
+# 队列后端可通过 ASDA_QUEUE_BACKEND 切换 inline / memory (MemoryTaskQueue) / redis (RedisStreamsTaskQueue)
+# Scheduler (scripts/scheduler.py) 按通道推送标准化入站事件至队列，Worker (scripts/worker.py) 运行 EventWorker 消费并 ack
 ```
 
 ---
@@ -719,7 +723,7 @@ q:notify    { caseId, emailPayload }           → worker: email sender
 | 翻译 | 文本 | 1（缓存命中则 0） |
 | 图片分析 | 多模态 | 每图 1（sha256 缓存去重） |
 | 裁决 | 文本 | 0~1（规则命中则为 0） |
-| 辩护函证据段落 | 文本 | 0~1（仅 A2Z，⏳ 未实现） |
+| 辩护函证据段落 | 文本 | 0~1（✅ 已实现 `build_a2z_defense_letter` + `/a2z-defense` 接口与工作台交互） |
 
 估算：约 $0.01–0.05 / case（GPT-4o 级别），日 100 case ≈ $5/天；规则引擎命中率越高成本越低——这是"规则优先"的额外收益。
 
@@ -780,42 +784,21 @@ User（结构化输入）:
 
 ## 10. 可观测性与告警
 
-**指标（Prometheus）**：
+**已落地可观测基础设施**：
+- Prometheus 指标端点 `GET /metrics`（覆盖 HTTP 请求耗时/状态分布、流水线阶段耗时、规则/LLM 判定计数、动作结果、安全事件等）
+- 结构化审计日志（`asda.audit`，自动绑定 `request_id`，记录登录、人工复核、A2Z 提交与动作执行结果）
+- 可选 Trace 回调接入（`langfuse_enabled` / `otel_enabled`），每个 case 的 `llm_call` 证据全程入库可回放
 
-```
-cases_created_total{store,channel}
-cases_status{status,band}                       # 分流分布
-pipeline_duration_seconds{stage}                # 各阶段 P50/P95
-actions_total{type,status}
-llm_calls_total{task,model}  llm_cost_usd_total{task}
-a2z_deadline_hours_left{case}                   # 索赔时限
-leak_rate                                  # 漏判审计率（周粒度）
-```
-
-**Trace**：LangSmith（或 OpenTelemetry）——每个 case 一个 trace：`case_id` 作为 span attribute，全链路可回放。
-
-**告警（阈值示例）**：
-
-| 告警 | 条件 | 级别 |
-|---|---|---|
-| 退款事故 | 自动退款失败 > 5 次/小时 | P1 |
-| 索赔时限 | A2Z case 剩余 < 24h 未处理 | P1 |
-| 队列积压 | q:judge 深度 > 500 | P2 |
-| 漏判率 | 周漏判率 > 1% | P1（触发规则收紧） |
-| 成本异常 | LLM 日成本 > 预算 2 倍 | P2 |
-| 判定异常 | 裁决解析失败率 > 5% | P2 |
-
-**审计日志**：`audit_logs` 记录一切状态变更与动作（含 actor），保留 ≥ 2 年，用于纠纷溯源与合规审计。
+**告警模板**：已在 `deploy/monitoring/alerts.yml` 与 `deploy/monitoring/dashboard.json` 中提供 Prometheus 告警规则与 Grafana 看板模板。
 
 ---
 
 ## 11. 安全与合规
 
-- **凭据**：SP-API LWA、邮箱密码等存密钥管理（云 KMS / Vault），应用只持引用；日志脱敏（邮箱、地址、订单号可哈希）
-- **最小权限**：Agent 退款限额（金额/日频次/日总额三重复核，执行器内强制）；退款白名单 API Key 独立于人工操作凭据
-- **买家数据**：GDPR/CCPA——只存判定所需字段；`email_hash` 盐值化；删除请求有清理任务
-- **平台合规**：站内信内容模板化（亚马逊要求特定格式/禁止链接引流）；SP-API 速率限制遵守；A2Z 响应时限监控
-- **防注入**：买家消息作为数据输入（LLM 输出仅作数据），系统提示词不可被买家内容覆盖；所有外部文本过参数化模板
+- **工作台认证与 RBAC**：支持静态 Token 与 HS256 JWT（`sign_jwt_hs256`/`verify_jwt_hs256`），4 级角色（`viewer`/`agent`/`supervisor`/`admin`），按 `store_id` 隔离数据，高额退款开启双主管二审；图片附件接口校验证据归属防越权
+- **最小权限与限流**：Agent 退款/补发独立于人工校验（单笔/日累计限额），接口支持滑动窗口 RPM 限流（`rate_limit_rpm`）与日 Token 预算熔断（`daily_token_budget`）
+- **PII 脱敏与防注入**：支持送入 LLM 前自动脱敏邮箱/手机/姓名等 PII（`llm_pii_redaction`），并通过 `PromptGuard` 检测阻断越权提示注入（`off`/`audit`/`block`）
+- **生产配置自检**：非开发环境启动强制校验数据库非默认凭据、鉴权与 JWT 密钥、CORS 禁用 `*` 与 `auto_reply_unmatched_email` 安全开关
 
 ---
 
@@ -847,27 +830,19 @@ leak_rate                                  # 漏判审计率（周粒度）
 |---|---|
 | 单元 | 规则决策表全分支、风险评分边界（含硬闸门）、幂等键、状态机非法迁移 |
 | 集成 | WireMock 模拟 SP-API/物流 API；真实 Postgres 测试库跑迁移 + 全流程 case（破损自动补发、A2Z 辩护、转人工） |
-| 评估回归 | `data/eval/*.jsonl`（脱敏真实 case，含期望判定/期望动作/是否该转人工）；任何 prompt/规则/权重改动必须跑回归，指标不达标（如判定 F1 < 0.9）禁止合并 |
-| 影子对比 | 阶段 1 影子模式：Agent 判定 vs 人工判定，逐日 diff 看板 |
-| 安全 | 退款限额边界测试、恶意输入注入测试 |
+| 评估回归 | `data/eval/*.jsonl` + `scripts/eval_runner.py`（`make eval`）与 `scripts/export_bad_cases.py`（Bad Case 自动回流导出） |
+| 影子对比 | 四阶段灰度模式（`shadow`/`copilot`/`canary`/`full`）+ 误判率超限自动降级熔断 |
+| 安全 | JWT/RBAC 权限隔离、附件越权访问、退款限额边界、Prompt 注入、RPM 限流、Token 预算与 XSS 防护测试（全仓 177 测试） |
 
-CI（GitHub Actions）：ruff + mypy + pytest（单测/集成）+ 评估回归；生产发布走 tag + Alembic 迁移先行。
+质量门禁：`ruff` + `mypy`（58 个源文件零错误）+ `pytest`（177 个用例）+ `make eval` 离线回归。
 
 ---
 
 ## 14. 部署与发布
 
-**本地**：`docker-compose up`（postgres+pgvector、redis、api、worker、scheduler、mailpit 模拟邮件）。
+**本地**：`docker compose -f infra/docker-compose.yml up -d`（postgres+pgvector、redis、mailpit），配合 `scripts/run_live_workbench.py`（真实库联调）或 `scripts/run_demo_workbench.py`（零依赖演示）。
 
-**运行时**：API = FastAPI + uvicorn/gunicorn；Worker/Scheduler = asyncio 进程；全部 Python 3.12 容器。
-
-**生产**（K8s）：
-
-```
-deployments: api(2+) · worker(3+) · scheduler(1) · connectors(1~2)
-stateful: Postgres(托管) · Redis(托管) · 对象存储(附件/图片)
-cron: scheduler 内部 cron（邮件轮询 5min、A2Z 时限扫描 1min、周报 周一 06:00 UTC）
-```
+**容器与生产模板**：根目录 `Dockerfile`（多阶段构建、非 root 运行）、`deploy/k8s/{deployment,ingress,hpa}.yaml`、`deploy/monitoring/{alerts.yml,dashboard.json}` 与 `scripts/backup_db.sh`（支持 Postgres 连接池大小/溢出/回收调优及优雅停机排空）。
 
 **发布流程**：
 1. 迁移先行（`db/migrations`，向后兼容）
@@ -883,11 +858,11 @@ cron: scheduler 内部 cron（邮件轮询 5min、A2Z 时限扫描 1min、周报
 |---|---|---|---|
 | M1 骨架 | 仓库、迁移、Case 模型、状态机、API 骨架、docker-compose | 手工建 case 全流程跑通（mock 依赖） | ✅ |
 | M2 接入与证据 | email + SP-API 订单/消息 + 物流适配器 + 图片分析 | 真实邮件 → case 证据链完整 | ✅（邮件/物流/图片分析全部完成） |
-| M3 判定 | 规则引擎 + RAG 政策库（首批 20 条条款）+ 裁决器 | 评估集判定 F1 ≥ 0.85 | 🔶（规则/LLM/RAG✅；评估集工具⏳） |
-| M4 风险与执行 | 评分/闸门 + 退款/补发/邮件执行器 + 幂等 | 模拟环境自动处理 70% 且零重复动作 | ✅ |
-| M5 人工工作台 | 交接包 + review API + 前端 + 学习闭环落库 | 人工 3 分钟完成一个转人工 case | ✅ |
-| M6 报表与审计 | 周报 + 漏判审计 + 告警 + 可观测性 | 周报数据与人工核对一致 | 🔶（周报✅；漏判审计/告警⏳） |
-| M7 灰度上线 | 影子 → 建议 → 半自动 → 全自动（按店） | 见 DESIGN.md §6 退出条件 | ⏳ |
+| M3 判定 | 规则引擎 + RAG 政策库 + 裁决器 + 离线评估集 | 评估集回归通过（`scripts/eval_runner.py`） | ✅ |
+| M4 风险与执行 | 评分/闸门 + 退款/部分退款/补发/A2Z 申诉/邮件执行器 + 幂等 | 模拟环境自动闭环且幂等防重 | ✅ |
+| M5 人工工作台 | 重构工作台 UI + 交接包 + JWT/RBAC + 店铺隔离 + 双人复核 + 图片预览 + 回流 | 角色权限清晰，人工 3 分钟内完成复核 | ✅ |
+| M6 报表与审计 | 周报 API/快照 + Prometheus 指标 + 审计日志 + Bad Case 回流 | 周报与审计数据齐全，告警模板就绪 | ✅ |
+| M7 灰度上线 | 影子 → 建议 → 金丝雀 → 全自动四阶段模式 + 误判熔断 | 机制已内置实现，待接真实商家生产流量切流 | 🔶 |
 
 ---
 

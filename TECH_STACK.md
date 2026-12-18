@@ -86,7 +86,7 @@
 |---|---|---|---|
 | pytest | 9.1 | fixture 体系（共享事件循环/DB 清理）、`pytest.skip`（集成测试无 DB 自动跳过）、插件生态 | unittest（样板多）；nose（已废弃） |
 | ruff | 0.16 | 单二进制覆盖 lint+format+import 排序，毫秒级；规则集与社区同步 | flake8+isort+black 三件套（慢、配置割裂） |
-| mypy | 2.3 | 全仓静态类型（27 源文件零错误）；pydantic 插件支持 | pyright（VSCode 生态好，但命令行集成与 CI 不如 mypy 直接） |
+| mypy | 2.3 | 全仓静态类型（58 源文件零错误）；pydantic 插件支持 | pyright（VSCode 生态好，但命令行集成与 CI 不如 mypy 直接） |
 
 ---
 
@@ -95,8 +95,8 @@
 | 组件 | 版本 | 选型理由 | 对比/风险 |
 |---|---|---|---|
 | Postgres 16 + pgvector | docker 镜像 pgvector/pgvector:pg16 | **事务数据与 RAG 向量检索一体**——Case 与政策条款同库，无跨系统一致性问题；pgvector HNSW 满足 top-5 检索量级 | 独立向量库（Milvus/Qdrant）：多一套运维、数据同步链路，单店场景过度 |
-| Redis 7 | docker redis:7-alpine | 队列（后续 arq）+ 翻译/图片分析 sha256 缓存 + 时限扫描元数据 | RabbitMQ（重）；内存缓存（多实例不一致） |
-| Mailpit | docker axllent/mailpit | 本地邮箱 mock：SMTP 进 → IMAP 出，Web UI 看渲染；**IMAP 轮询代码真实可测** | Mailhog（维护停滞）；GreenMail（Java） |
+| Redis 7 | docker redis:7-alpine | `RedisStreamsTaskQueue` 异步队列解耦 + 分布式限流/状态 | RabbitMQ / Kafka（重）；内存队列（多实例不共享） |
+| Mailpit | docker axllent/mailpit | 本地邮箱 mock：SMTP 进 → HTTP API 拉取（Mailpit 无 IMAP），Web UI 看渲染；生产由 `ImapEmailConnector` 对接真实 IMAP | Mailhog（维护停滞）；GreenMail（Java） |
 
 ---
 
@@ -107,24 +107,27 @@
 | **LiteLLM**（LLM 统一网关） | 与 langchain 功能重叠，增加抽象层；本系统调用点固定（4 个），不需要动态路由/预算网关 |
 | **SQLModel**（ORM） | 未达 1.0，API 不稳；SQLAlchemy 2.0 显式类型更利于 mypy 全量检查 |
 | **Temporal**（工作流） | 分布式工作流引擎对单店客服系统过重（需服务端、运维成本）；LangGraph 已覆盖人机中断需求 |
-| **Celery**（任务队列） | 与 asyncio 体系割裂（本系统全 async）；后续队列用 arq（asyncio 原生、轻量） |
+| **Celery / arq**（任务队列） | Celery 与 asyncio 割裂；已采用轻量抽象 `MemoryTaskQueue` / `RedisStreamsTaskQueue` + `EventWorker`，无需引入额外队列框架维护成本 |
 | **Alembic**（迁移） | 当前迁移器（SQL 文件 + schema_migrations）够用且零依赖；表结构大改时再正式引入 |
 | **Flask / Django** | 见 1.1：async 原生 + pydantic 集成是本系统的硬需求 |
 
 ---
 
-## 5. 依赖拓扑（当前 60 个包）
+## 5. 依赖拓扑（10 个 Workspace 包）
 
 ```
-asda-core        → pydantic, pydantic-settings
+asda-core        → pydantic, pydantic-settings（含配置、状态机、JWT/RBAC/安全护栏、指标、评估回流）
 asda-rules       → asda-core
 asda-risk        → asda-core
 asda-llm         → asda-core, openai, langchain-openai(+langchain-core)
-asda-connectors  → asda-core, httpx
-asda-pipeline    → asda-core, asda-rules, asda-risk, langgraph
+asda-connectors  → asda-core, httpx（含 Mock/SP-API/物流/S3/Mailpit/IMAP 与 Memory/Redis 队列）
+asda-rag         → asda-core, sqlalchemy, pgvector
 asda-repo        → asda-core, sqlalchemy, asyncpg
-dev              → pytest, ruff, mypy, fastapi, uvicorn
-infra(docker)    → postgres+pgvector, redis, mailpit
+asda-executors   → asda-core, asda-connectors, asda-repo
+asda-pipeline    → asda-core, asda-rules, asda-risk, asda-llm, asda-connectors, asda-rag, langgraph
+asda-api         → FastAPI, Uvicorn + 上述业务包 + 静态工作台 UI
+dev              → pytest, ruff, mypy
+infra / deploy   → postgres+pgvector, redis, mailpit, Dockerfile, deploy/k8s, deploy/monitoring
 ```
 
 依赖方向单向清晰：core ← 各业务包，无循环；LLM/Repo/Connector 均为可替换实现（接口隔离）。
@@ -134,5 +137,5 @@ infra(docker)    → postgres+pgvector, redis, mailpit
 ## 6. 版本管理策略
 
 - 所有第三方依赖声明 `>=当前验证版本`（跟随最新，新环境装到最新版）
-- 每次升级跑全量回归（54 测试 + ruff + mypy）作为门禁
+- 每次升级跑全量回归（177 测试 + ruff + mypy）作为门禁
 - 大版本升级（如 pydantic 3 / langgraph 2）走独立分支验证 + 评估集回归
